@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark theme for the settings screen. Colours match MainActivity's palette. -->
+    <style name="HotspotKeeperTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#3B82F6</item>
+        <item name="android:colorPrimary">#0E1116</item>
+        <item name="android:colorPrimaryDark">#0E1116</item>
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">#0E1116</item>
+        <item name="android:navigationBarColor">#0E1116</item>
+        <item name="android:textColorPrimary">#E6EAF0</item>
+        <item name="android:textColorSecondary">#8B95A5</item>
+    </style>
+</resources>

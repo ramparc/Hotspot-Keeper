@@ -1,0 +1,52 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'io.github.ramparc.hotspotkeeper'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "io.github.ramparc.hotspotkeeper"
+        minSdk 26
+        // Deliberately 28: apps targeting API 28 may still turn Wi-Fi on and
+        // add/enable saved networks directly on Android 11. Newer targets can't.
+        //noinspection ExpiredTargetSdkVersion
+        targetSdk 28
+        versionCode 30
+        versionName "3.0"
+    }
+
+    // Release signing comes from the environment, never from files in this repository.
+    // GitHub Actions fills these from the repository's encrypted Secrets (see README,
+    // "Building"). Without them (e.g. a local Android Studio build) the release build is
+    // signed with your own debug key instead, which can't update the official APK.
+    def ks = System.getenv('HK_KEYSTORE_FILE')
+    if (ks) {
+        signingConfigs {
+            official {
+                storeFile file(ks)
+                storePassword System.getenv('HK_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('HK_KEY_ALIAS')
+                keyPassword System.getenv('HK_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig ks ? signingConfigs.official : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}

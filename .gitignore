@@ -1,0 +1,13 @@
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# Signing keys never belong in this repository (they live in GitHub Secrets)
+*.jks
+*.keystore
+*.p12
+keystore.properties
