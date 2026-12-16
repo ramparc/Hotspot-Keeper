@@ -81,8 +81,11 @@ gives Hotspot Keeper that window.
 
 1. **Shortcuts → Automation → + → Bluetooth.**
 2. Choose your car's Bluetooth (for example *BYD-xxxx*) and **Is Connected**.
-3. Choose **Run Immediately** and turn off **Notify When Run**.
+3. Choose **Run Immediately** (on newer iOS: turn **Confirm Before Run** off) and turn off
+   **Notify When Run**.
 4. **New Blank Automation → Add Action → Set Personal Hotspot → Turn On.**
+
+<img src="docs/design/iphone_automation_car_bluetooth.png" width="360" alt="Shortcuts automation: when the car's Bluetooth is connected, turn Personal Hotspot on">
 
 ### Shortcut 2: "Restart Hotspot" (hands-free, works with CarPlay)
 
@@ -94,6 +97,8 @@ When the iPhone shows its hotspot as on but the car can't see it (Hotspot Keeper
 3. **Wait → 2 seconds.** Use 5 if the car is slow to rejoin.
 4. **Set Personal Hotspot → Turn On.**
 5. While driving: **"Hey Siri, Restart Hotspot."**
+
+<img src="docs/design/iphone_shortcut_restart_hotspot.png" width="360" alt="Restart Hotspot shortcut: turn Personal Hotspot off, wait 2 seconds, turn it on">
 
 Good to know: on some carriers and dual-SIM setups the iPhone stops the hotspot during
 calls. The app reconnects when it comes back. Shortcuts has no "call ended" trigger, so
