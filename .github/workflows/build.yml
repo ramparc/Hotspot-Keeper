@@ -1,0 +1,132 @@
+name: Build and release
+# Upload HotspotKeeper-source.zip (Add file -> Upload files): this unpacks it into the
+# repository, builds the APK signed with the key in Secrets, and publishes a Release.
+on:
+  push:
+    branches: [main]
+    paths: ['HotspotKeeper-source.zip']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack the uploaded project
+        run: |
+          if [ ! -f HotspotKeeper-source.zip ]; then
+            echo "No zip uploaded: building the source already in the repository."
+            exit 0
+          fi
+          SRC="$RUNNER_TEMP/src"; rm -rf "$SRC"; mkdir -p "$SRC"
+          unzip -q HotspotKeeper-source.zip -d "$SRC"
+          SETTINGS=$(find "$SRC" -maxdepth 3 -name settings.gradle | head -1)
+          ROOT=$(dirname "$SETTINGS")
+          if [ -z "$SETTINGS" ] || [ ! -f "$ROOT/app/build.gradle" ]; then
+            echo "::error::The zip doesn't contain the project (settings.gradle and app/)."; exit 1
+          fi
+          # A signing key must never be published.
+          if find "$ROOT" \( -iname '*.jks' -o -iname '*.keystore' -o -iname '*.p12' \) | grep -q .; then
+            echo "::error::The zip contains a signing key file. Remove it: the key belongs in Secrets."; exit 1
+          fi
+          find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github ! -name HotspotKeeper-source.zip -exec rm -rf {} +
+          (cd "$ROOT" && tar --exclude=./.github --exclude=./.git -cf - .) | tar -xf -
+          git rm -q HotspotKeeper-source.zip
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          VERSION=$(grep -oP 'versionName "\K[^"]+' app/build.gradle)
+          git commit -q -m "Hotspot Keeper $VERSION source (unpacked from HotspotKeeper-source.zip)"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Load the signing key from Secrets
+        env:
+          HK_KEYSTORE_BASE64: ${{ secrets.HK_KEYSTORE_BASE64 }}
+          HK_KEYSTORE_PASSWORD: ${{ secrets.HK_KEYSTORE_PASSWORD }}
+          HK_KEY_ALIAS: ${{ secrets.HK_KEY_ALIAS }}
+          HK_KEY_PASSWORD: ${{ secrets.HK_KEY_PASSWORD }}
+        run: |
+          for v in HK_KEYSTORE_BASE64 HK_KEYSTORE_PASSWORD HK_KEY_ALIAS HK_KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then
+              echo "::error::Secret $v is missing (Settings -> Secrets and variables -> Actions)."; exit 1
+            fi
+          done
+          echo "$HK_KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - name: Build the APK
+        env:
+          HK_KEYSTORE_FILE: ${{ runner.temp }}/release.jks
+          HK_KEYSTORE_PASSWORD: ${{ secrets.HK_KEYSTORE_PASSWORD }}
+          HK_KEY_ALIAS: ${{ secrets.HK_KEY_ALIAS }}
+          HK_KEY_PASSWORD: ${{ secrets.HK_KEY_PASSWORD }}
+        run: gradle --no-daemon assembleRelease
+
+      - name: Check, name and checksum the APK
+        id: apk
+        run: |
+          rm -f "$RUNNER_TEMP/release.jks"
+          VERSION=$(grep -oP 'versionName "\K[^"]+' app/build.gradle)
+          FILE="HotspotKeeper-$VERSION.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$FILE"
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          "$APKSIGNER" verify --print-certs "$FILE" > certs.txt
+          cat certs.txt
+          if grep -q "Android Debug" certs.txt; then
+            echo "::error::The APK is signed with a debug key, not the release key."; exit 1
+          fi
+          CERT=$(grep -m1 "certificate SHA-256 digest" certs.txt | awk '{print $NF}')
+          SUM=$(sha256sum "$FILE" | awk '{print $1}')
+          echo "$SUM  $FILE" > "$FILE.sha256"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "file=$FILE" >> "$GITHUB_OUTPUT"
+          echo "sum=$SUM" >> "$GITHUB_OUTPUT"
+          echo "cert=$CERT" >> "$GITHUB_OUTPUT"
+
+      - name: Attest the build
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ steps.apk.outputs.file }}
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.apk.outputs.version }}
+          FILE: ${{ steps.apk.outputs.file }}
+          SUM: ${{ steps.apk.outputs.sum }}
+          CERT: ${{ steps.apk.outputs.cert }}
+        run: |
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then TAG="v$VERSION-build${{ github.run_number }}"; fi
+          awk -v v="## $VERSION" 'index($0,v)==1{f=1;next} /^## /{if(f)exit} f' CHANGELOG.md > notes.md || true
+          {
+            echo
+            echo "### Install"
+            echo "Download **$FILE** below and install it on the head unit. See the README for setup."
+            echo
+            echo "### Verify"
+            echo "- APK SHA-256: \`$SUM\`"
+            echo "- Signing certificate SHA-256: \`$CERT\`"
+            echo "- Built by GitHub Actions from commit \`$(git rev-parse HEAD)\`. Check with:"
+            echo "  \`gh attestation verify $FILE -R ${{ github.repository }}\`"
+          } >> notes.md
+          gh release create "$TAG" "$FILE" "$FILE.sha256" \
+            --title "Hotspot Keeper $VERSION" --notes-file notes.md --target "$(git rev-parse HEAD)"
