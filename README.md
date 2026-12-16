@@ -1,4 +1,15 @@
-# Hotspot Keeper
+<p align="center">
+  <img src="docs/design/HotspotKeeper_icon_C_512.png" width="128" alt="Hotspot Keeper app icon">
+</p>
+
+<h1 align="center">Hotspot Keeper</h1>
+
+<p align="center">
+  <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/ramparc/Hotspot-Keeper?label=download&color=3B82F6" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Android-11-22C55E" alt="Android 11">
+  <img src="https://img.shields.io/badge/tested%20on-BYD%20Sealion%207-6B7280" alt="Tested on BYD Sealion 7">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/ramparc/Hotspot-Keeper?color=6B7280" alt="MIT license"></a>
+</p>
 
 **Keeps an Android car head unit connected to your iPhone's Personal Hotspot: every
 time the car starts, after calls, and after signal drops.**
@@ -39,8 +50,9 @@ debugging, but only the Sealion 7 has been tested.
 - **Wireless debugging (ADB on port 5555) switched on in the car's developer settings.**
   This is the same setting tools like atvTools use. The app uses it to set itself up and
   to send the car's own Wi-Fi connect request.
-- An iPhone with Personal Hotspot. Android phones work too; the iPhone tips below are
-  then optional.
+- A phone that shares its internet: an iPhone with Personal Hotspot, or an Android phone's
+  hotspot (see [Using an Android phone's hotspot](#using-an-android-phones-hotspot)). The app
+  itself runs only on the car.
 
 ## Install on the car
 
@@ -103,6 +115,21 @@ When the iPhone shows its hotspot as on but the car can't see it (Hotspot Keeper
 Good to know: on some carriers and dual-SIM setups the iPhone stops the hotspot during
 calls. The app reconnects when it comes back. Shortcuts has no "call ended" trigger, so
 Shortcut 2 is the manual backup.
+
+## Using an Android phone's hotspot
+
+Hotspot Keeper doesn't care which phone shares the internet, only about the hotspot's name
+and password. This hasn't been tested with an Android phone yet, so please report how it goes.
+
+- **Security:** choose **WPA2** or **WPA2/WPA3** (not WPA3 only), because the app joins as WPA2.
+- **Band:** 2.4 GHz or 5 GHz. Most head units can't use 6 GHz.
+- **Turn off "Turn off hotspot automatically"** (or "Timeout"), so the phone doesn't stop
+  the hotspot while the car is starting up.
+- **Hotspot on when you get in the car:** Samsung's **Modes and Routines** can turn the
+  hotspot on when the car's Bluetooth connects. On other phones, apps such as Tasker or
+  MacroDroid can do the same.
+- The iPhone-only workarounds (90-second hiding, "Restart Hotspot") usually aren't needed:
+  Android hotspots keep advertising their name.
 
 ## Using the app
 
@@ -205,7 +232,7 @@ The password is never written to the log.
   build attestation:
 
   ```
-  gh attestation verify HotspotKeeper-x.y.apk -R ramparc/hotspot-keeper
+  gh attestation verify HotspotKeeper-x.y.apk -R ramparc/Hotspot-Keeper
   ```
 
 Found a security problem? See [SECURITY.md](SECURITY.md).
