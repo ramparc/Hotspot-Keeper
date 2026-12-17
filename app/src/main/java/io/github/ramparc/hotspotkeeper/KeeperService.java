@@ -467,6 +467,10 @@ public class KeeperService extends Service {
             boolean scanStarted = wifi.startScan();
             Log.d(TAG, "Scan requested: " + scanStarted);
             boolean visible = isHotspotVisible();
+            // Right after a drop the car's last search results still list the hotspot for a
+            // while. Only a sighting found after the drop counts, or the quick rejoin below
+            // would be skipped (3.0 bug: 6-12 min to get back instead of under a minute).
+            if (droppedAt != 0 && !seenSinceDrop) visible = isHotspotVisibleSince(droppedAt);
             // Heartbeat once a minute while not on the hotspot, to show searching is alive.
             long hbNow = SystemClock.elapsedRealtime();
             if (hbNow - lastHeartbeatAt >= 60_000) {
@@ -515,7 +519,7 @@ public class KeeperService extends Service {
             if (visible && droppedAt != 0 && !seenSinceDrop) {
                 seenSinceDrop = true;
                 HkLog.log(this, hiddenTries > 0
-                        ? "Found " + Config.ssid(this) + " during the hidden search (calling out its name), "
+                        ? "Found " + Config.ssid(this) + " during the quick rejoin, "
                           + dur(nowMs - droppedAt) + " after the drop"
                         : Config.ssid(this) + " visible again " + dur(nowMs - droppedAt) + " after the drop");
             }
@@ -706,12 +710,19 @@ public class KeeperService extends Service {
             return false;
         }
         if (AdbSetup.hiddenUnsupported) {
+            // This car can't save the hotspot as hidden. Keep sending a normal fresh
+            // request every 30 s instead (3.0 stopped trying here and just waited).
             if (!hiddenStartLogged) {
                 hiddenStartLogged = true;
-                HkLog.log(this, "Hidden search not possible: this car's system doesn't accept "
-                        + "hidden networks from the app");
+                HkLog.log(this, "Quick rejoin started: asking the car to join "
+                        + Config.ssid(this) + " every 30 s for up to "
+                        + dur(HIDDEN_SEARCH_MS - since) + " (hidden saving not possible on this car)");
             }
-            return false;
+            lastMenuConnectAt = nowMs;
+            hiddenTries++;
+            sendFreshRequest("Hotspot not seen since the drop: asking the car to join it (try "
+                    + hiddenTries + ")", "Rejoining " + Config.ssid(this) + "…");
+            return true;
         }
         if (!hiddenStartLogged) {
             hiddenStartLogged = true;
@@ -878,6 +889,24 @@ public class KeeperService extends Service {
             String ssid = Config.ssid(this);
             for (ScanResult r : results) {
                 if (ssid.equals(r.SSID)) return true;
+            }
+        } catch (SecurityException e) {
+            warnNoLocation();
+        }
+        return false;
+    }
+
+    /**
+     * True if the hotspot shows up in search results found at or after {@code sinceMs}
+     * (elapsedRealtime). ScanResult.timestamp is in microseconds since boot.
+     */
+    private boolean isHotspotVisibleSince(long sinceMs) {
+        try {
+            List<ScanResult> results = wifi.getScanResults();
+            if (results == null) return false;
+            String ssid = Config.ssid(this);
+            for (ScanResult r : results) {
+                if (ssid.equals(r.SSID) && r.timestamp / 1000 >= sinceMs) return true;
             }
         } catch (SecurityException e) {
             warnNoLocation();

@@ -195,7 +195,8 @@ To find problems: `grep -E "PROBLEM|ERROR|CRASH|WARNING" …/hk.log`. Lines to k
 | `… sending the car's own connect request (try N)` / `Connect request result` | A join attempt and its result |
 | `Hotspot disappeared after …` | A drop while driving |
 | `Hotspot on but hidden (seen without its name …)` | The iPhone's hotspot is on but not advertising itself |
-| `Hidden search started …` / `Found … during the hidden search …` | Calling the hotspot by name, and finding it that way |
+| `Hidden search started …` / `Quick rejoin started …` | After a drop: calling the hotspot by name, or (on cars that can't save hidden networks) asking the car to join it every 30 s |
+| `Found … during the quick rejoin …` | Found the hotspot again that way |
 | `… visible again … after the drop` / `Back on … after the drop` | Recovered |
 | `Hidden search ended after 10 min: … not found` | The hotspot was probably off |
 | `Pop-up shown on the car screen …` | The "not answering" alert was shown |

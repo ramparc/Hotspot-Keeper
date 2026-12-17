@@ -50,6 +50,9 @@ public class MainActivity extends Activity {
 
     private EditText ssidBox;
     private EditText passBox;
+    private TextView savedLine;
+    /** Picked from the network list: TRUE open, FALSE secured, null typed by hand. */
+    private Boolean pickedOpen = null;
     private Button scanButton;
     private TextView scanStatus;
     private Button setupButton;
@@ -360,6 +363,10 @@ public class MainActivity extends Activity {
     private View hotspotCard() {
         LinearLayout c = card();
         c.addView(sectionTitle("Your hotspot"));
+        // What's saved now. The boxes below start empty; fill in only what you change.
+        savedLine = text(savedSummary(), 12, MUTED);
+        savedLine.setPadding(0, 0, 0, dp(8));
+        c.addView(savedLine, fullWidth());
 
         scanButton = button("Search for networks", false);
         scanButton.setOnClickListener(v -> startSearch());
@@ -405,15 +412,22 @@ public class MainActivity extends Activity {
         c.addView(fieldLabel("Hotspot name"));
         ssidBox = field();
         ssidBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        ssidBox.setHint("e.g. My iPhone");
-        ssidBox.setText(Config.ssid(this));
+        ssidBox.setHint("Hotspot name");
+        ssidBox.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+        ssidBox.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence t, int a, int b, int n) {}
+            @Override public void onTextChanged(CharSequence t, int a, int b, int n) {}
+            @Override public void afterTextChanged(android.text.Editable e) { pickedOpen = null; }
+        });
+        liftAboveKeyboard(ssidBox);
         c.addView(ssidBox, fullWidth());
 
         c.addView(fieldLabel("Password"));
         passBox = field();
         passBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        passBox.setHint("Leave empty for an open hotspot");
-        passBox.setText(Config.password(this));
+        passBox.setHint("Password");
+        passBox.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        liftAboveKeyboard(passBox);
         c.addView(passBox, fullWidth());
 
         CheckBox show = new CheckBox(this);
@@ -704,7 +718,7 @@ public class MainActivity extends Activity {
             return;
         }
         // Your hotspot first, then the strongest signals.
-        final String mine = ssidBox.getText().toString().trim();
+        final String mine = enteredSsid();
         Collections.sort(sorted, (a, b) -> a.SSID.equals(mine) ? -1 : b.SSID.equals(mine) ? 1
                 : Integer.compare(b.level, a.level));
         scanStatus.setText("Tap your hotspot");
@@ -715,7 +729,7 @@ public class MainActivity extends Activity {
         for (ScanResult r : sorted) {
             final String ssid = r.SSID;
             boolean open = isOpen(r);
-            boolean current = ssid.equals(ssidBox.getText().toString().trim());
+            boolean current = ssid.equals(enteredSsid());
 
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -738,6 +752,7 @@ public class MainActivity extends Activity {
             row.setOnClickListener(v -> {
                 ssidBox.setText(ssid);
                 ssidBox.setError(null);
+                pickedOpen = open;
                 networkList.removeAllViews();
                 showList(false);
                 if (open) {
@@ -912,15 +927,31 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------------- Save
 
     private void onSave() {
-        String ssid = ssidBox.getText().toString().trim();
+        // Empty boxes keep what's saved: the name box falls back to the saved name, and an
+        // empty password box keeps the saved password for that same hotspot.
+        String typed = ssidBox.getText().toString().trim();
+        String ssid = enteredSsid();
         String pass = passBox.getText().toString();
+        boolean sameHotspot = Config.hasHotspot(this) && ssid.equals(Config.ssid(this));
 
         if (ssid.isEmpty()) {
             ssidBox.setError("Enter or pick the hotspot name");
+            ssidBox.requestFocus();
             return;
         }
-        if (!pass.isEmpty() && (pass.length() < 8 || pass.length() > 63)) {
+        if (pass.isEmpty()) {
+            if (Boolean.TRUE.equals(pickedOpen)) {
+                pass = "";                  // open network picked from the list
+            } else if (sameHotspot) {
+                pass = null;                // keep the saved password
+            } else if (Boolean.FALSE.equals(pickedOpen) || !typed.isEmpty()) {
+                passBox.setError("Enter the password for " + ssid);
+                passBox.requestFocus();
+                return;
+            }
+        } else if (pass.length() < 8 || pass.length() > 63) {
             passBox.setError("WPA2 passwords are 8–63 characters");
+            passBox.requestFocus();
             return;
         }
 
@@ -967,6 +998,75 @@ public class MainActivity extends Activity {
     }
 
     // ---------------------------------------------------------------- Helpers
+
+    /** The name in the box, or the saved one if the box is empty. */
+    private String enteredSsid() {
+        String t = ssidBox.getText().toString().trim();
+        if (!t.isEmpty()) return t;
+        return Config.hasHotspot(this) ? Config.ssid(this) : "";
+    }
+
+    /** "Saved: Roopu iPhone · password saved", shown above the boxes. */
+    private String savedSummary() {
+        if (!Config.hasHotspot(this)) return "No hotspot saved yet. Search, or type its name.";
+        return "Saved: " + Config.ssid(this) + " · "
+                + (Config.password(this).isEmpty() ? "open, no password" : "password saved")
+                + ". Leave a box empty to keep it.";
+    }
+
+    /**
+     * The car's keyboard covers the lower half of the screen without resizing the app.
+     * While a box has focus, give its column extra room at the bottom and scroll the box
+     * up near the top, so you can see what you type.
+     */
+    private void liftAboveKeyboard(EditText box) {
+        box.setOnFocusChangeListener((v, has) -> {
+            ScrollView sv = parentScroll(v);
+            if (sv == null || sv.getChildCount() == 0) return;
+            View content = sv.getChildAt(0);
+            if (content.getTag() == null) content.setTag(content.getPaddingBottom());
+            int base = (Integer) content.getTag();
+            if (has) {
+                int room = (int) (getResources().getDisplayMetrics().heightPixels * 0.55f);
+                content.setPadding(content.getPaddingLeft(), content.getPaddingTop(),
+                        content.getPaddingRight(), base + room);
+                scrollIntoView(sv, v);
+            } else {
+                // Moving from one box to the other: keep the room.
+                sv.post(() -> {
+                    if (!ssidBox.hasFocus() && !passBox.hasFocus()) {
+                        content.setPadding(content.getPaddingLeft(), content.getPaddingTop(),
+                                content.getPaddingRight(), base);
+                    }
+                });
+            }
+        });
+        // Tapping a box that already has focus (keyboard was closed) lifts it again.
+        box.setOnClickListener(v -> {
+            ScrollView sv = parentScroll(v);
+            if (sv != null) scrollIntoView(sv, v);
+        });
+    }
+
+    private void scrollIntoView(ScrollView sv, View box) {
+        sv.postDelayed(() -> {
+            int y = 0;
+            View v = box;
+            while (v != null && v != sv) {
+                y += v.getTop();
+                v = v.getParent() instanceof View ? (View) v.getParent() : null;
+            }
+            // Leave the label above the box visible.
+            sv.smoothScrollTo(0, Math.max(0, y - dp(56)));
+        }, 250);
+    }
+
+    private static ScrollView parentScroll(View v) {
+        for (android.view.ViewParent p = v.getParent(); p != null; p = p.getParent()) {
+            if (p instanceof ScrollView) return (ScrollView) p;
+        }
+        return null;
+    }
 
     private LinearLayout.LayoutParams fullWidth() {
         return new LinearLayout.LayoutParams(

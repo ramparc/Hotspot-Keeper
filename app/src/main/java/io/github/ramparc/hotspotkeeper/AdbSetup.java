@@ -229,7 +229,13 @@ final class AdbSetup {
                 if (hidden && !hiddenUnsupported) {
                     String r = adb.shell(cmd + " -h", 20_000).trim();
                     String low = r.toLowerCase(java.util.Locale.US);
-                    if (low.contains("unknown") || low.contains("invalid")
+                    if (low.contains("connection initiated")) {
+                        // The car ignored "-h" but already started the connection: one
+                        // request is enough (3.0 sent a second one straight after).
+                        if (low.contains("unknown") || low.contains("invalid")) hiddenUnsupported = true;
+                        sent = (hiddenUnsupported ? "hidden option not supported, sent as normal: "
+                                : "saved as hidden: ") + r.replace("\n", " ");
+                    } else if (low.contains("unknown") || low.contains("invalid")
                             || low.contains("usage") || low.contains("error")) {
                         hiddenUnsupported = true;
                         sent = "hidden option not supported (" + r.replace("\n", " ")

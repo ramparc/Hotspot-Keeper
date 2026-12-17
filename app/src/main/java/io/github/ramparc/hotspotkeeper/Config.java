@@ -52,6 +52,11 @@ final class Config {
         return prefs(c).getString("ssid", DEFAULT_SSID);
     }
 
+    /** True once a hotspot has been entered in the app (or over ADB). */
+    static boolean hasHotspot(Context c) {
+        return prefs(c).contains("ssid");
+    }
+
     static String password(Context c) {
         return prefs(c).getString("password", DEFAULT_PASSWORD);
     }

@@ -1,5 +1,28 @@
 # Changelog
 
+## 3.1
+
+Faster recovery after a drop. Nothing changes while the car is on the hotspot.
+
+- **Fixed: slow rejoin after a drop (6–12 minutes).** Right after a drop, the car's last
+  search results still listed the hotspot. 3.0 took that as "the hotspot is still there"
+  and skipped its quick rejoin. Now only a sighting found after the drop counts.
+- **Quick rejoin on cars that can't save hidden networks** (including BYD DiLink on
+  Android 11): the app now asks the car to join the hotspot every 30 s for up to 10
+  minutes after a drop. 3.0 stopped trying there and just waited.
+- **Fixed: double connect request.** When the car ignored the hidden option but had
+  already started connecting, 3.0 sent the same request a second time.
+- Log: `Quick rejoin started …` and `Found … during the quick rejoin …`.
+- **Hotspot boxes:**
+  - The name and password boxes now start empty, with faded "Hotspot name" and
+    "Password" hints. A line above shows what's saved, for example
+    "Saved: My iPhone · password saved".
+  - Leave a box empty to keep what's saved. Changing only the password? Type just the
+    password.
+  - The password is no longer shown in the box when you open the app.
+  - The car's keyboard no longer covers the box you're typing in. The box scrolls up
+    above the keyboard.
+
 ## 3.0
 
 First public release. Everything below, under a new app ID and signing key.
