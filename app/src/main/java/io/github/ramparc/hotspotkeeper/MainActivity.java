@@ -1,236 +1,208 @@
 package io.github.ramparc.hotspotkeeper;
 
-import android.Manifest;
 import android.app.Activity;
-import android.content.BroadcastReceiver;
-import android.content.Context;
+import android.app.AlertDialog;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.pm.PackageManager;
-import android.location.LocationManager;
-import android.net.wifi.ScanResult;
 import android.net.Uri;
-import android.net.wifi.WifiManager;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
-import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
-import android.widget.CheckBox;
-import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.TextView;
-import android.widget.Toast;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-
-/**
- * Settings screen: search for or type the hotspot name, enter the password,
- * tap "Save & Exit". The background service keeps running after the screen
- * closes and starts by itself every time the car turns on.
- *
- * Optional ADB shortcut (skips the screen):
- *   am start -n io.github.ramparc.hotspotkeeper/.MainActivity --es ssid "Name" --es password "Pass"
- */
+/** The app screen, in the same look as Ignite: a Hotspot tab and a System tab. */
 public class MainActivity extends Activity {
-    private static final int REQ_LOCATION = 1;
-    private static final int REQ_LOCATION_STARTUP = 2;
+    static final int BG = 0xFF0E1116;
+    static final int CARD = 0xFF171B22;
+    static final int CARD_EDGE = 0xFF252B36;
+    static final int TEXT = 0xFFE6EAF0;
+    static final int MUTED = 0xFF8B95A5;
+    static final int ACCENT = 0xFF3B82F6;
+    static final int GREEN = 0xFF22C55E;
+    static final int AMBER = 0xFFF59E0B;
+    static final int RED = 0xFFEF4444;
+    static final int GREY = 0xFF6B7280;
+    static final int BUTTON = 0xFF222834;
 
-    private EditText ssidBox;
-    private EditText passBox;
-    private TextView savedLine;
-    /** Picked from the network list: TRUE open, FALSE secured, null typed by hand. */
-    private Boolean pickedOpen = null;
-    private Button scanButton;
-    private TextView scanStatus;
+    private static final String[] TABS = {"Hotspot", "System"};
+    private static final int[] TAB_ICONS = {R.drawable.ig_wifi, R.drawable.ig_chip};
+    static final int TAB_HOTSPOT = 0, TAB_SYSTEM = 1;
+    /** Opens the app on this tab (the hotspot "not answering" pop-up opens Hotspot). */
+    static final String EXTRA_TAB = "tab";
+
+    final Handler handler = new Handler(Looper.getMainLooper());
+    /** One background lane for the screen's reads (debugging check, log). */
+    private final java.util.concurrent.ExecutorService bg =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    void inBackground(Runnable r) {
+        try {
+            bg.execute(r);
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            // screen closing
+        }
+    }
+
+    private int ticks = 0;
+    private boolean adbChecking = false;
+    private boolean wide;
+
+    private final Button[] tabButtons = new Button[TABS.length];
+    private final View[] tabViews = new View[TABS.length];
+    private int tab = 0;
+    private HotspotTab hotspotTab;
+
+    private TextView statusDot, statusText, statusSub;
+    // System
+    private TextView helperChip, helperDetail, adbChip, adbDetail, hsChip, hsDetail, setupStatus;
     private Button setupButton;
-    private TextView setupStatus;
-    private TextView fastStatus;
-    private TextView helperStatus;
-    private TextView adbStatus;
-    private TextView liveStatus;
-    private Switch pauseSwitch;
-    private TextView pauseNote;
-    private Switch prioritySwitch;
-    private TextView priorityNote;
 
-    /** Refreshes the live status line every 2 s while the screen is open. */
-    private int refreshTicks = 0;
-    private final Runnable statusRefresher = new Runnable() {
+    private final Runnable refresher = new Runnable() {
         @Override
         public void run() {
-            showLiveStatus();
-            // System badges are checked less often (one opens a connection to the car's
-            // debugging): every 16 s while the screen is open.
-            if (++refreshTicks % 8 == 0 && fastStatus != null) refreshStatus();
+            showStatus();
+            if (tab == TAB_SYSTEM && ticks % 4 == 0) refreshSystem(); // System tab only, every 8 s
+            if (tab == TAB_HOTSPOT) hotspotTab.refresh();
+            ticks++;
             handler.postDelayed(this, 2_000);
         }
     };
-    private LinearLayout networkList;
-
-    private WifiManager wifi;
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private boolean receiverRegistered = false;
-
-    private final BroadcastReceiver scanReceiver = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            showResults();
-        }
-    };
-
-    private final Runnable scanTimeout = this::showResults;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         HkLog.log(this, "App screen opened");
-        wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-
-        // Make sure the background service is running whenever the app is opened.
-        startForegroundService(new Intent(this, KeeperService.class));
-
-        // ADB shortcut: save the extras and close without showing the screen.
-        Intent in = getIntent();
-        String extraSsid = in.getStringExtra("ssid");
-        String extraPass = in.getStringExtra("password");
-        if (extraSsid != null || extraPass != null) {
-            saveAndRestart(extraSsid, extraPass);
-            finish();
-            return;
-        }
-
+        startForegroundService(new Intent(this, KeeperService.class).putExtra(KeeperService.EXTRA_FROM, "app screen"));
+        wide = getResources().getConfiguration().screenWidthDp >= 900;
         setContentView(buildUi());
+        openTabFrom(getIntent());
+        askToRunInBackground();
+    }
 
-        // Ask for location once, up front. Android needs it so the app can see
-        // which network the car is on and search for your hotspot.
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-                != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION},
-                    REQ_LOCATION_STARTUP);
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        openTabFrom(intent);
+    }
+
+    private void openTabFrom(Intent i) {
+        int t = i == null ? -1 : i.getIntExtra(EXTRA_TAB, -1);
+        if (t >= 0 && t < TABS.length) showTab(t);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code == HotspotTab.REQ_LOCATION && results.length > 0
+                && results[0] == PackageManager.PERMISSION_GRANTED && hotspotTab != null) {
+            hotspotTab.startSearch();
         }
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        handler.removeCallbacks(refresher);
+        handler.post(refresher);
+    }
+
+    @Override
+    protected void onPause() {
+        if (hotspotTab != null) hotspotTab.onHide();
+        handler.removeCallbacks(refresher);
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
-        handler.removeCallbacksAndMessages(null);
-        if (receiverRegistered) {
-            try { unregisterReceiver(scanReceiver); } catch (Exception ignored) {}
-        }
+        bg.shutdownNow();
         super.onDestroy();
     }
 
-    // ---------------------------------------------------------------- UI
-
-    // Dark palette (car-friendly: low glare at night, high contrast by day).
-    private static final int BG = 0xFF0E1116;
-    private static final int CARD = 0xFF171B22;
-    private static final int CARD_EDGE = 0xFF252B36;
-    private static final int FIELD = 0xFF0E1116;
-    private static final int TEXT = 0xFFE6EAF0;
-    private static final int MUTED = 0xFF8B95A5;
-    private static final int ACCENT = 0xFF3B82F6;
-    private static final int GREEN = 0xFF22C55E;
-    private static final int AMBER = 0xFFF59E0B;
-    private static final int RED = 0xFFEF4444;
-    private static final int GREY = 0xFF6B7280;
-
-    private TextView statusDot;
-    private TextView statusSince;
-    private LinearLayout statusCard;
-    private TextView fastChip;
-    private TextView systemChecked;
-    private boolean adbChecking = false;
-    private boolean adbCheckedOnce = false;
-    private TextView scanCount;
-    private ScrollView listScroll;
-    private View saveSpacer;
-    private TextView helperChip;
-    private TextView adbChip;
+    // ================================================================ Layout
 
     private View buildUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout root = column();
         root.setBackgroundColor(BG);
-        root.setPadding(dp(24), dp(12), dp(24), dp(2));
-
+        root.setPadding(dp(24), dp(12), dp(24), dp(8));
         root.addView(header());
+        root.addView(statusCard());
 
-        // Two columns on the wide car screen, one column on narrow screens.
-        boolean wide = getResources().getConfiguration().screenWidthDp >= 900;
-        LinearLayout left = column();
-        LinearLayout right = column();
-
-        // ---- Left: live status, controls, system health
-        left.addView(statusCard());
-        left.addView(controlsCard());
-        left.addView(fill(healthCard()));
-
-        // ---- Right: hotspot settings
-        right.addView(fill(hotspotCard()));
-
-        if (wide) {
-            LinearLayout cols = new LinearLayout(this);
-            cols.setOrientation(LinearLayout.HORIZONTAL);
-            cols.addView(scroll(left), new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-            View gap = new View(this);
-            cols.addView(gap, new LinearLayout.LayoutParams(dp(16), 1));
-            cols.addView(scroll(right), new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-            root.addView(cols, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        } else {
-            LinearLayout one = column();
-            one.addView(statusCardDetach(left));
-            for (int i = 0; i < right.getChildCount(); ) {
-                View v = right.getChildAt(i);
-                right.removeViewAt(i);
-                one.addView(v);
-            }
-            root.addView(scroll(one), new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setPadding(0, 0, 0, dp(10));
+        for (int i = 0; i < TABS.length; i++) {
+            final int t = i;
+            tabButtons[i] = button(TABS[i], false);
+            tabButtons[i].setSingleLine(true);
+            tabButtons[i].setPadding(dp(6), dp(9), dp(6), dp(9));
+            tabButtons[i].setOnClickListener(v -> showTab(t));
+            if (i > 0) tabs.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
+            tabs.addView(tabButtons[i], new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
+        root.addView(tabs, fullWidth());
 
-        showLiveStatus();
+        FrameLayout content = new FrameLayout(this);
+        hotspotTab = new HotspotTab(this);
+        tabViews[TAB_HOTSPOT] = hotspotTab.build();
+        tabViews[TAB_SYSTEM] = twoColumns(new View[]{systemCard()}, new View[]{updateCard(), logCard()});
+        for (View v : tabViews) content.addView(v);
+        root.addView(content, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        showTab(AdbSetup.wasAllowed(this) ? TAB_HOTSPOT : TAB_SYSTEM); // first time: System, for Grant access
         HelperScript.export(this);
-        refreshStatus();
         return root;
     }
 
-    /** Narrow screens: move the left column's cards into the single column. */
-    private View statusCardDetach(LinearLayout left) {
-        LinearLayout box = column();
-        while (left.getChildCount() > 0) {
-            View v = left.getChildAt(0);
-            left.removeViewAt(0);
-            box.addView(v);
+    private void showTab(int t) {
+        if (tab == TAB_HOTSPOT && t != TAB_HOTSPOT && hotspotTab != null) hotspotTab.onHide();
+        tab = t;
+        for (int i = 0; i < TABS.length; i++) {
+            boolean sel = i == t;
+            tabViews[i].setVisibility(sel ? View.VISIBLE : View.GONE);
+            tabButtons[i].setBackground(pressable(sel ? ACCENT : BUTTON, sel ? ACCENT : CARD_EDGE));
+            tabButtons[i].setTextColor(sel ? 0xFFFFFFFF : TEXT);
+            boolean dot = i == TAB_SYSTEM && !Updater.available(this).isEmpty();
+            tabButtons[i].setText(withIcon(TAB_ICONS[i], 20, sel, TABS[i] + (dot ? "  \u25CF" : "")));
         }
-        return box;
+        if (t == TAB_SYSTEM) refreshSystem();
+        if (t == TAB_HOTSPOT) hotspotTab.refresh();
+    }
+
+    /** Two columns on the wide car screen (last card of each fills down), one on narrow screens. */
+    View twoColumns(View[] left, View[] right) {
+        if (!wide) {
+            LinearLayout one = column();
+            for (View[] col : new View[][]{left, right}) for (View v : col) one.addView(v);
+            return scroll(one);
+        }
+        LinearLayout cols = new LinearLayout(this);
+        LinearLayout l = column(), r = column();
+        for (View v : left) l.addView(v);
+        for (View v : right) r.addView(v);
+        fill(l.getChildAt(l.getChildCount() - 1));
+        fill(r.getChildAt(r.getChildCount() - 1));
+        cols.addView(scroll(l), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        cols.addView(new View(this), new LinearLayout.LayoutParams(dp(16), 1));
+        cols.addView(scroll(r), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        return cols;
     }
 
     private View header() {
         LinearLayout h = new LinearLayout(this);
-        h.setOrientation(LinearLayout.HORIZONTAL);
         h.setGravity(Gravity.CENTER_VERTICAL);
         h.setPadding(0, 0, 0, dp(10));
-
         android.widget.ImageView icon = new android.widget.ImageView(this);
         icon.setImageResource(getApplicationInfo().icon);
         h.addView(icon, new LinearLayout.LayoutParams(dp(36), dp(36)));
-
         LinearLayout titles = column();
         titles.setPadding(dp(12), 0, 0, 0);
         TextView title = text("Hotspot Keeper", 22, TEXT);
@@ -238,7 +210,6 @@ public class MainActivity extends Activity {
         titles.addView(title);
         titles.addView(text("Keeps your car on your phone's hotspot", 13, MUTED));
         h.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
         String version = "";
         try {
             version = "v" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
@@ -250,226 +221,379 @@ public class MainActivity extends Activity {
         return h;
     }
 
-    // ---- Status card: big coloured status, updated every 2 s
     private View statusCard() {
-        statusCard = card();
+        LinearLayout c = card();
+        c.setPadding(dp(18), dp(10), dp(18), dp(10));
         LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-
         statusDot = new TextView(this);
-        row.addView(statusDot, new LinearLayout.LayoutParams(dp(14), dp(14)));
-
+        row.addView(statusDot, new LinearLayout.LayoutParams(dp(12), dp(12)));
         LinearLayout texts = column();
         texts.setPadding(dp(14), 0, 0, 0);
-        liveStatus = text("Starting…", 19, TEXT);
-        liveStatus.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
-        texts.addView(liveStatus);
-        statusSince = text("", 12, MUTED);
-        statusSince.setPadding(0, dp(2), 0, 0);
-        texts.addView(statusSince);
+        statusText = text("", 17, TEXT);
+        statusText.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        texts.addView(statusText);
+        statusSub = text("", 12, MUTED);
+        texts.addView(statusSub);
         row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        statusCard.addView(row);
-        return statusCard;
-    }
-
-    // ---- Controls: hotspot priority + pause
-    private View controlsCard() {
-        LinearLayout c = card();
-        c.addView(sectionTitle("Controls"));
-
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout texts = column();
-        texts.addView(text("Hotspot priority", 16, TEXT));
-        priorityNote = text("", 12, MUTED);
-        priorityNote.setPadding(0, dp(2), dp(12), 0);
-        texts.addView(priorityNote);
-        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        prioritySwitch = new Switch(this);
-        prioritySwitch.setScaleX(1.15f);
-        prioritySwitch.setScaleY(1.15f);
-        row.addView(prioritySwitch);
         c.addView(row);
-
-        c.addView(divider());
-
-        // Pause switch: lets you join another Wi-Fi (e.g. for atvTools) without the app
-        // switching back to the hotspot. Turns itself off after 30 minutes.
-        LinearLayout prow = new LinearLayout(this);
-        prow.setOrientation(LinearLayout.HORIZONTAL);
-        prow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout ptexts = column();
-        ptexts.addView(text("Pause for 30 minutes", 16, TEXT));
-        pauseNote = text("", 12, MUTED);
-        pauseNote.setPadding(0, dp(2), dp(12), 0);
-        ptexts.addView(pauseNote);
-        prow.addView(ptexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        pauseSwitch = new Switch(this);
-        pauseSwitch.setScaleX(1.15f);
-        pauseSwitch.setScaleY(1.15f);
-        prow.addView(pauseSwitch);
-        c.addView(prow);
         return c;
     }
 
-    // ---- System health: fast search, helper, car debugging, setup
-    private View healthCard() {
+    /** The line at the top: is the car on the hotspot, and is the app set up. */
+    private void showStatus() {
+        String s, sub;
+        int col;
+        Hotspot k = KeeperService.keeper;
+        boolean on = k != null && k.connected();
+        if (!AdbSetup.wasAllowed(this)) {
+            s = "Tap Grant access on the System tab";
+            sub = "Needed once, with wireless debugging on";
+            col = RED;
+        } else if (!HsConfig.hasHotspot(this)) {
+            s = "Add your phone's hotspot";
+            sub = "On the Hotspot tab";
+            col = AMBER;
+        } else if (HsConfig.isPaused(this)) {
+            s = "Paused: Wi-Fi left alone";
+            sub = "Resumes by itself, or tap Resume on the Hotspot tab";
+            col = GREY;
+        } else if (on) {
+            s = "Connected to " + HsConfig.ssid(this);
+            long since = HsConfig.connectedSince(this);
+            sub = since > 0 ? "For " + Hotspot.dur(System.currentTimeMillis() - since) : "Keeping the connection alive";
+            col = GREEN;
+        } else {
+            String st = HsConfig.status(this);
+            s = st.isEmpty() ? "Looking for " + HsConfig.ssid(this) : st;
+            sub = "Joins by itself as soon as the hotspot is in range";
+            col = s.contains("not answering") || s.contains("lost mobile data") ? RED : ACCENT;
+        }
+        statusText.setText(s);
+        statusSub.setText(sub);
+        statusDot.setBackground(rounded(col, col, 50));
+    }
+
+    // ================================================================ System tab
+
+    private View systemCard() {
         LinearLayout c = card();
-        // Section title with the time the badges were last checked (they update live).
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.addView(sectionTitle("System"), new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        systemChecked = text("", 11, MUTED);
-        head.addView(systemChecked);
-        c.addView(head, fullWidth());
-
-        fastChip = chip();
-        fastStatus = text("", 12, MUTED);
-        c.addView(healthRow("Fast search", fastChip, fastStatus));
+        c.addView(sectionTitle("System"));
         helperChip = chip();
-        helperStatus = text("", 12, MUTED);
-        c.addView(healthRow("Background helper", helperChip, helperStatus));
+        helperDetail = text("", 12, MUTED);
+        c.addView(healthRow("Background helper", helperChip, helperDetail));
         adbChip = chip();
-        adbStatus = text("", 12, MUTED);
-        c.addView(healthRow("Car debugging", adbChip, adbStatus));
-
-        // Bottom block mirrors the "Your hotspot" card (button, then a one-line note), so
-        // "Set up background helper" lines up with "Save & Exit".
+        adbDetail = text("", 12, MUTED);
+        c.addView(healthRow("Wireless debugging", adbChip, adbDetail));
+        hsChip = chip();
+        hsDetail = text("", 12, MUTED);
+        c.addView(healthRow("Hotspot keeper", hsChip, hsDetail));
         c.addView(spacer());
         setupStatus = text("", 12, MUTED);
-        setupStatus.setPadding(0, 0, 0, dp(4));
         c.addView(setupStatus);
-
-        setupButton = button("Set up background helper", false);
+        setupButton = button("Grant access", true);
         setupButton.setOnClickListener(v -> runSetup());
-        LinearLayout.LayoutParams slp = fullWidth();
-        slp.topMargin = dp(10);
-        c.addView(setupButton, slp);
-
-        TextView info = text("Brings the app back after the car switches off. Needs car debugging on.",
-                11, MUTED);
-        info.setGravity(Gravity.CENTER_HORIZONTAL);
-        info.setSingleLine(true);
-        info.setPadding(0, dp(8), 0, 0);
-        c.addView(info);
-        return c;
-    }
-
-    // ---- Hotspot settings: search, name, password, save
-    private View hotspotCard() {
-        LinearLayout c = card();
-        c.addView(sectionTitle("Your hotspot"));
-        // What's saved now. The boxes below start empty; fill in only what you change.
-        savedLine = text(savedSummary(), 12, MUTED);
-        savedLine.setPadding(0, 0, 0, dp(8));
-        c.addView(savedLine, fullWidth());
-
-        scanButton = button("Search for networks", false);
-        scanButton.setOnClickListener(v -> startSearch());
-        c.addView(scanButton, fullWidth());
-
-        // Header line: what to do on the left, how many networks on the right.
-        LinearLayout listHeader = new LinearLayout(this);
-        listHeader.setOrientation(LinearLayout.HORIZONTAL);
-        listHeader.setPadding(0, dp(6), 0, dp(4));
-        scanStatus = text("", 12, MUTED);
-        listHeader.addView(scanStatus, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        scanCount = text("", 12, MUTED);
-        listHeader.addView(scanCount);
-        c.addView(listHeader, fullWidth());
-
-        // Network list: its own scrolling box that fills the free space in the card, so a
-        // long list never stretches the screen. Hidden until you search.
-        listScroll = new ScrollView(this) {
-            @Override
-            protected void onMeasure(int widthSpec, int heightSpec) {
-                // When the whole column scrolls (e.g. keyboard open), cap the list's height.
-                if (MeasureSpec.getMode(heightSpec) == MeasureSpec.UNSPECIFIED) {
-                    heightSpec = MeasureSpec.makeMeasureSpec(dp(220), MeasureSpec.AT_MOST);
-                }
-                super.onMeasure(widthSpec, heightSpec);
-            }
-        };
-        listScroll.setBackground(rounded(0xFF12161D, CARD_EDGE, 12));
-        listScroll.setPadding(dp(6), dp(6), dp(6), 0);
-        listScroll.setClipToPadding(false);
-        listScroll.setVerticalScrollBarEnabled(true);
-        listScroll.setScrollbarFadingEnabled(false);
-        listScroll.setVerticalFadingEdgeEnabled(true);
-        listScroll.setFadingEdgeLength(dp(28));
-        listScroll.setNestedScrollingEnabled(true);
-        networkList = column();
-        listScroll.addView(networkList);
-        listScroll.setVisibility(View.GONE);
-        c.addView(listScroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        c.addView(fieldLabel("Hotspot name"));
-        ssidBox = field();
-        ssidBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        ssidBox.setHint("Hotspot name");
-        ssidBox.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
-        ssidBox.addTextChangedListener(new android.text.TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence t, int a, int b, int n) {}
-            @Override public void onTextChanged(CharSequence t, int a, int b, int n) {}
-            @Override public void afterTextChanged(android.text.Editable e) { pickedOpen = null; }
-        });
-        liftAboveKeyboard(ssidBox);
-        c.addView(ssidBox, fullWidth());
-
-        c.addView(fieldLabel("Password"));
-        passBox = field();
-        passBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        passBox.setHint("Password");
-        passBox.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
-        liftAboveKeyboard(passBox);
-        c.addView(passBox, fullWidth());
-
-        CheckBox show = new CheckBox(this);
-        show.setText("Show password");
-        show.setTextColor(MUTED);
-        show.setTextSize(13);
-        show.setButtonTintList(android.content.res.ColorStateList.valueOf(ACCENT));
-        show.setOnCheckedChangeListener((b, checked) -> {
-            passBox.setInputType(InputType.TYPE_CLASS_TEXT | (checked
-                    ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                    : InputType.TYPE_TEXT_VARIATION_PASSWORD));
-            passBox.setSelection(passBox.getText().length());
-        });
-        LinearLayout.LayoutParams clp = fullWidth();
-        clp.topMargin = dp(2);
-        c.addView(show, clp);
-
-        saveSpacer = spacer();
-        c.addView(saveSpacer);
-        Button save = button("Save & Exit", true);
-        save.setOnClickListener(v -> onSave());
         LinearLayout.LayoutParams lp = fullWidth();
         lp.topMargin = dp(10);
-        c.addView(save, lp);
-
-        TextView note = text("Hotspot Keeper keeps running in the background and starts "
-                + "by itself every time the car turns on.", 11, MUTED);
-        note.setGravity(Gravity.CENTER_HORIZONTAL);
-        note.setSingleLine(true);
-        note.setPadding(0, dp(8), 0, 0);
-        c.addView(note);
+        c.addView(setupButton, lp);
+        TextView info = text("Needed once, with wireless debugging on: lets Hotspot Keeper start with the car, "
+                + "see Wi-Fi networks and join your hotspot.", 11, MUTED);
+        info.setGravity(Gravity.CENTER_HORIZONTAL);
+        info.setPadding(0, dp(8), 0, 0);
+        c.addView(info, fullWidth());
+        TextView thanks = text("The background helper is the idea of jasoisjaso's Nag Killer app. Thank you!", 11, MUTED);
+        thanks.setGravity(Gravity.CENTER_HORIZONTAL);
+        thanks.setPadding(0, dp(6), 0, 0);
+        c.addView(thanks, fullWidth());
         return c;
     }
 
-    // ---- Small UI builders
+    private TextView updateChip, updateDetail, updateNotes;
+    private Button updateCheck, updateInstall;
 
-    /**
-     * Makes the last card of a column stretch to the bottom of the screen, so both columns
-     * end on the same line and the main buttons sit at the bottom. If the content is taller
-     * than the screen (e.g. a long network list), the column scrolls instead.
-     */
-    private View fill(View card) {
+    /** Updates from GitHub: the newest build is found by itself; one tap installs it. */
+    private View updateCard() {
+        LinearLayout c = card();
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = sectionTitle("Updates");
+        t.setPadding(0, 0, 0, 0);
+        head.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        updateChip = chip();
+        head.addView(updateChip);
+        c.addView(head, fullWidth());
+        updateDetail = text("", 12, MUTED);
+        updateDetail.setPadding(0, dp(8), 0, 0);
+        c.addView(updateDetail);
+        updateNotes = text("", 12, TEXT);
+        updateNotes.setPadding(0, dp(6), 0, 0);
+        updateNotes.setMaxLines(5);
+        updateNotes.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        c.addView(updateNotes);
+        LinearLayout row = new LinearLayout(this);
+        row.setPadding(0, dp(10), 0, 0);
+        updateCheck = button("Check for updates", false);
+        updateInstall = button("Install", true);
+        row.addView(updateCheck, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
+        row.addView(updateInstall, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        c.addView(row, fullWidth());
+        updateCheck.setOnClickListener(v -> {
+            setChip(updateChip, "CHECKING", GREY);
+            updateCheck.setEnabled(false);
+            Updater.checkAsync(this, () -> runOnUiThread(() -> {
+                updateCheck.setEnabled(true);
+                showUpdate();
+                showTab(tab);
+            }));
+            if (!Updater.isChecking()) updateCheck.setEnabled(true);
+        });
+        updateInstall.setOnClickListener(v -> {
+            String version = Updater.available(this);
+            if (version.isEmpty()) return;
+            new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle("Install Hotspot Keeper " + version + "?")
+                    .setMessage("Hotspot Keeper downloads it from GitHub, checks it, and installs it over the car's "
+                            + "debugging. It closes for a few seconds and comes back by itself; your hotspot "
+                            + "and settings stay.")
+                    .setPositiveButton("Install", (d, w) -> {
+                        updateInstall.setEnabled(false);
+                        updateCheck.setEnabled(false);
+                        setChip(updateChip, "INSTALLING", ACCENT);
+                        new Thread(() -> {
+                            String problem = Updater.install(this, line -> runOnUiThread(() -> updateDetail.setText(line)));
+                            runOnUiThread(() -> {
+                                updateCheck.setEnabled(true);
+                                if (problem != null) {
+                                    showUpdate();
+                                    updateDetail.setText(problem);
+                                    setChip(updateChip, "NOT INSTALLED", AMBER);
+                                }
+                            });
+                        }, "hk-update").start();
+                    })
+                    .setNegativeButton("Not now", null)
+                    .show();
+        });
+        showUpdate();
+        return c;
+    }
+
+    private void showUpdate() {
+        if (updateChip == null) return;
+        String mine = Updater.installedVersion(this), next = Updater.available(this);
+        long when = Updater.lastCheck(this);
+        String checked = when == 0 ? "not checked yet"
+                : "checked " + new java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.US).format(new java.util.Date(when));
+        String err = Updater.lastError(this);
+        if (Updater.isBusy()) {
+            setChip(updateChip, "INSTALLING", ACCENT);
+        } else if (Updater.isChecking()) {
+            setChip(updateChip, "CHECKING", GREY);
+        } else if (!next.isEmpty()) {
+            setChip(updateChip, next + " READY", ACCENT);
+        } else if (!err.isEmpty()) {
+            setChip(updateChip, "CAN'T CHECK", AMBER);
+        } else {
+            setChip(updateChip, when == 0 ? "NOT CHECKED" : "UP TO DATE", when == 0 ? GREY : GREEN);
+        }
+        updateDetail.setText("This car: Hotspot Keeper " + mine + " · " + checked
+                + (err.isEmpty() || !next.isEmpty() ? "" : "\n" + err));
+        String notes = next.isEmpty() ? "" : Updater.notes(this);
+        updateNotes.setText(notes.isEmpty() ? "" : "What's new in " + next + ":\n" + notes);
+        updateNotes.setVisibility(notes.isEmpty() ? View.GONE : View.VISIBLE);
+        updateInstall.setVisibility(next.isEmpty() ? View.GONE : View.VISIBLE);
+        updateInstall.setEnabled(!Updater.isBusy());
+        updateInstall.setText("Install " + next);
+    }
+
+    private TextView logChip, logLines;
+    private boolean problemsOnly = false;
+    private Button[] logModeButtons;
+
+    /** The log, on the screen: the newest lines, problems in red, warnings in amber. */
+    private View logCard() {
+        LinearLayout c = card();
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = sectionTitle("Log");
+        t.setPadding(0, 0, 0, 0);
+        head.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        logChip = chip();
+        head.addView(logChip);
+        c.addView(head, fullWidth());
+
+        LinearLayout modes = new LinearLayout(this);
+        modes.setPadding(0, dp(8), 0, dp(6));
+        logModeButtons = new Button[]{button("All", false), button("Problems only", false)};
+        for (int k = 0; k < logModeButtons.length; k++) {
+            final boolean only = k == 1;
+            logModeButtons[k].setOnClickListener(v -> {
+                problemsOnly = only;
+                showLog();
+            });
+            if (k > 0) modes.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
+            modes.addView(logModeButtons[k], new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        c.addView(modes, fullWidth());
+
+        logLines = text("", 11, MUTED);
+        logLines.setTypeface(android.graphics.Typeface.MONOSPACE);
+        logLines.setLineSpacing(dp(2), 1f);
+        logLines.setBackground(rounded(BG, CARD_EDGE, 10));
+        logLines.setPadding(dp(10), dp(8), dp(10), dp(8));
+        c.addView(logLines, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        TextView where = text("Log: /sdcard/Android/data/io.github.ramparc.hotspotkeeper/files/hk.log", 11, MUTED);
+        where.setPadding(0, dp(8), 0, 0);
+        c.addView(where);
+        return c;
+    }
+
+    private void showLog() {
+        if (logLines == null) return;
+        for (int k = 0; k < logModeButtons.length; k++) {
+            boolean sel = (k == 1) == problemsOnly;
+            logModeButtons[k].setBackground(pressable(sel ? ACCENT : BUTTON, sel ? ACCENT : CARD_EDGE));
+            logModeButtons[k].setTextColor(sel ? 0xFFFFFFFF : TEXT);
+        }
+        final boolean only = problemsOnly;
+        inBackground(() -> {
+            int problems = HkLog.problemsSince(this, 24);
+            java.util.List<String> all = new java.util.ArrayList<>();
+            if (only) {
+                for (String l : HkLog.tail(this, 500)) if (LogFile.isProblemOrWarning(l)) all.add(l);
+            } else {
+                all.addAll(HkLog.tail(this, 16));
+            }
+            handler.post(() -> drawLog(problems, all));
+        });
+    }
+
+    private void drawLog(int problems, java.util.List<String> lines) {
+        setChip(logChip, problems == 0 ? "NO PROBLEMS · 24 H" : problems + (problems == 1 ? " PROBLEM" : " PROBLEMS") + " · 24 H",
+                problems == 0 ? GREEN : RED);
+        while (lines.size() > 16) lines.remove(0);
+        android.text.SpannableStringBuilder b = new android.text.SpannableStringBuilder();
+        if (lines.isEmpty()) b.append(problemsOnly ? "No problems or warnings logged." : "The log is empty.");
+        for (String l : lines) {
+            // "[12-16 23:40:01] text" → "23:40:01  text", kept to one line
+            String shown = l.length() > 16 && l.charAt(0) == '[' ? l.substring(7, 15) + "  " + l.substring(17) : "          " + l;
+            if (shown.length() > 120) shown = shown.substring(0, 119) + "…";
+            int start = b.length();
+            b.append(shown).append('\n');
+            int color = l.contains("PROBLEM:") || l.contains("CRASH:") ? RED
+                    : l.contains("WARNING:") ? AMBER : l.contains("Back on") || l.contains("✓") ? GREEN : 0;
+            if (color != 0) {
+                b.setSpan(new android.text.style.ForegroundColorSpan(color), start, b.length() - 1,
+                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+        logLines.setText(b);
+    }
+
+    private void refreshSystem() {
+        if (tab == TAB_SYSTEM) showLog();
+        showUpdate();
+        if (tab == TAB_SYSTEM && !Updater.isBusy() && !Updater.isChecking()
+                && System.currentTimeMillis() - Updater.lastCheck(this) > 30 * 60_000L) {
+            Updater.checkAsync(this, () -> runOnUiThread(() -> {
+                showUpdate();
+                showTab(tab);
+            }));
+        }
+        showHotspotHealth();
+        boolean helper = HelperScript.isAlive(this);
+        setChip(helperChip, helper ? "RUNNING" : "NOT RUNNING", helper ? GREEN : AMBER);
+        helperDetail.setText(helper ? "Brings Hotspot Keeper back after the car stops it"
+                : AdbSetup.wasAllowed(this) ? "Restarts by itself within a minute; tap Grant access if it stays off"
+                : "Tap Grant access once");
+        if (adbChecking) return;
+        adbChecking = true;
+        inBackground(() -> {
+            boolean on = AdbSetup.isAdbReady(this);
+            handler.post(() -> {
+                adbChecking = false;
+                setChip(adbChip, on ? "ON" : "OFF", on ? GREEN : RED);
+                adbDetail.setText(on ? "On (ADB) · Hotspot Keeper switches it back on if the car turns it off"
+                        : "Off · turn on wireless debugging, then tap Grant access");
+            });
+        });
+    }
+
+    private void showHotspotHealth() {
+        if (hsChip == null) return;
+        boolean has = HsConfig.hasHotspot(this);
+        boolean location = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        Hotspot k = KeeperService.keeper;
+        boolean on = k != null && k.connected();
+        if (!has) {
+            setChip(hsChip, "NOT SET UP", GREY);
+            hsDetail.setText("Add your phone's hotspot on the Hotspot tab");
+        } else if (!location) {
+            setChip(hsChip, "NEEDS ACCESS", RED);
+            hsDetail.setText("Tap Grant access once: lets Hotspot Keeper see Wi-Fi networks");
+        } else if (HsConfig.isPaused(this)) {
+            setChip(hsChip, "PAUSED", GREY);
+            hsDetail.setText("Leaves Wi-Fi alone for now (Hotspot tab)");
+        } else {
+            setChip(hsChip, on ? "CONNECTED" : "SEARCHING", on ? GREEN : AMBER);
+            hsDetail.setText(on ? "On " + HsConfig.ssid(this) : HsConfig.status(this));
+        }
+    }
+
+    private void runSetup() {
+        setupButton.setEnabled(false);
+        new Thread(() -> {
+            boolean ok = AdbSetup.runFull(this, msg -> handler.post(() -> setupStatus.setText(msg)));
+            handler.post(() -> {
+                setupButton.setEnabled(true);
+                refreshSystem();
+                if (ok) startForegroundService(new Intent(this, KeeperService.class)
+                        .putExtra(KeeperService.EXTRA_FROM, "Grant access"));
+            });
+        }, "hk-setup").start();
+    }
+
+    // ================================================================ Helpers
+
+    void action(String action, String message) {
+        startForegroundService(new Intent(this, KeeperService.class).putExtra(KeeperService.EXTRA_ACTION, action));
+        toast(message);
+    }
+
+    private void askToRunInBackground() {
+        try {
+            PowerManager pm = getSystemService(PowerManager.class);
+            if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:" + getPackageName())));
+            }
+        } catch (Exception ignored) {
+            // Grant access also allows background running over ADB.
+        }
+    }
+
+    void toast(String s) {
+        android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    void styleApply(Button b, boolean applied) {
+        b.setText(applied ? "Applied \u2713" : "Apply");
+        b.setEnabled(!applied);
+        b.setBackground(applied ? rounded(0xFF14532D, 0xFF166534, 12) : pressable(BUTTON, CARD_EDGE));
+        b.setTextColor(applied ? 0xFF86EFAC : TEXT);
+    }
+
+    /** Layout for the buttons at the very bottom of a card (same spot in both columns). */
+    LinearLayout.LayoutParams bottomRow() {
+        LinearLayout.LayoutParams lp = fullWidth();
+        lp.topMargin = dp(12);
+        return lp;
+    }
+
+    View fill(View card) {
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) card.getLayoutParams();
         lp.height = 0;
         lp.weight = 1f;
@@ -478,20 +602,19 @@ public class MainActivity extends Activity {
         return card;
     }
 
-    /** Flexible empty space inside a stretched card. */
-    private View spacer() {
+    View spacer() {
         View v = new View(this);
         v.setLayoutParams(new LinearLayout.LayoutParams(1, 0, 1f));
         return v;
     }
 
-    private LinearLayout column() {
+    LinearLayout column() {
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
         return l;
     }
 
-    private ScrollView scroll(View content) {
+    ScrollView scroll(View content) {
         ScrollView s = new ScrollView(this);
         s.setFillViewport(true);
         s.setVerticalScrollBarEnabled(false);
@@ -499,7 +622,7 @@ public class MainActivity extends Activity {
         return s;
     }
 
-    private LinearLayout card() {
+    LinearLayout card() {
         LinearLayout c = column();
         c.setBackground(rounded(CARD, CARD_EDGE, 16));
         c.setPadding(dp(18), dp(14), dp(18), dp(14));
@@ -509,7 +632,7 @@ public class MainActivity extends Activity {
         return c;
     }
 
-    private TextView text(String s, int sp, int color) {
+    TextView text(String s, int sp, int color) {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(sp);
@@ -517,65 +640,88 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    private TextView sectionTitle(String s) {
-        TextView t = text(s.toUpperCase(java.util.Locale.US), 11, MUTED);
+    TextView sectionTitle(String s) {
+        TextView t = text("", 11, MUTED);
         t.setLetterSpacing(0.12f);
         t.setPadding(0, 0, 0, dp(6));
+        setSectionTitle(t, s);
         return t;
     }
 
-    private TextView fieldLabel(String s) {
+    /** A card's small capital title, with its icon when it has one. */
+    void setSectionTitle(TextView t, String s) {
+        int res = sectionIcon(s);
+        String up = s.toUpperCase(java.util.Locale.US);
+        t.setText(res == 0 ? up : withIcon(res, 16, false, up));
+    }
+
+    private static int sectionIcon(String s) {
+        switch (s.toLowerCase(java.util.Locale.US)) {
+            case "system": return R.drawable.ig_chip;
+            case "log": return R.drawable.ig_log;
+            case "updates": return R.drawable.ig_update;
+            case "hotspot status": return R.drawable.ig_wifi;
+            case "today": return R.drawable.ig_bars;
+            case "your hotspot": return R.drawable.ig_phonelock;
+            case "add new hotspot": return R.drawable.ig_phoneadd;
+            default: return 0;
+        }
+    }
+
+    /** Text with an icon in front of it, centred on the text (white on a selected blue button). */
+    CharSequence withIcon(int res, int sizeDp, boolean white, String s) {
+        android.graphics.drawable.Drawable d = getDrawable(res).mutate();
+        if (white) d.setTint(0xFFFFFFFF);
+        int gap = Math.max(dp(6), dp(sizeDp) / 2);
+        android.graphics.drawable.Drawable inset = new android.graphics.drawable.InsetDrawable(d, 0, 0, gap, 0);
+        inset.setBounds(0, 0, dp(sizeDp) + gap, dp(sizeDp));
+        android.text.SpannableString sp = new android.text.SpannableString("\u25A1" + s);
+        int align = android.os.Build.VERSION.SDK_INT >= 29 ? android.text.style.DynamicDrawableSpan.ALIGN_CENTER
+                : android.text.style.DynamicDrawableSpan.ALIGN_BOTTOM;
+        sp.setSpan(new android.text.style.ImageSpan(inset, align), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return sp;
+    }
+
+    TextView fieldLabel(String s) {
         TextView t = text(s, 12, MUTED);
-        t.setPadding(0, dp(8), 0, dp(4));
+        t.setPadding(0, dp(10), 0, dp(4));
         return t;
     }
 
-    private EditText field() {
-        EditText e = new EditText(this);
-        e.setTextSize(16);
-        e.setTextColor(TEXT);
-        e.setHintTextColor(GREY);
-        e.setSingleLine(true);
-        e.setBackground(rounded(FIELD, CARD_EDGE, 12));
-        e.setPadding(dp(14), dp(9), dp(14), dp(9));
-        return e;
-    }
-
-    private Button button(String label, boolean primary) {
+    Button button(String label, boolean primary) {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
         b.setTextSize(15);
         b.setTextColor(primary ? 0xFFFFFFFF : TEXT);
         b.setStateListAnimator(null);
-        b.setBackground(pressable(primary ? ACCENT : 0xFF222834, primary ? ACCENT : CARD_EDGE));
+        b.setBackground(pressable(primary ? ACCENT : BUTTON, primary ? ACCENT : CARD_EDGE));
         b.setPadding(dp(14), dp(9), dp(14), dp(9));
         b.setMinHeight(0);
         b.setMinimumHeight(0);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
         return b;
     }
 
-    private TextView chip() {
+    TextView chip() {
         TextView t = text("…", 11, 0xFFFFFFFF);
         t.setPadding(dp(10), dp(2), dp(10), dp(2));
         t.setBackground(rounded(GREY, GREY, 50));
         return t;
     }
 
-    private void setChip(TextView chip, String label, int color) {
-        if (chip == null) return;
+    void setChip(TextView chip, String label, int color) {
         chip.setText(label);
         chip.setBackground(rounded(color, color, 50));
     }
 
-    private View healthRow(String name, TextView chip, TextView detail) {
+    View healthRow(String name, TextView chip, TextView detail) {
         LinearLayout box = column();
         box.setPadding(0, dp(3), 0, dp(5));
         LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.addView(text(name, 15, TEXT), new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(text(name, 15, TEXT), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(chip);
         box.addView(row);
         detail.setPadding(0, dp(1), 0, 0);
@@ -583,18 +729,7 @@ public class MainActivity extends Activity {
         return box;
     }
 
-    private View divider() {
-        View d = new View(this);
-        d.setBackgroundColor(CARD_EDGE);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
-        lp.topMargin = dp(10);
-        lp.bottomMargin = dp(10);
-        d.setLayoutParams(lp);
-        return d;
-    }
-
-    private android.graphics.drawable.GradientDrawable rounded(int fill, int edge, int radiusDp) {
+    android.graphics.drawable.GradientDrawable rounded(int fill, int edge, int radiusDp) {
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
         g.setColor(fill);
         g.setCornerRadius(dp(radiusDp));
@@ -603,7 +738,7 @@ public class MainActivity extends Activity {
     }
 
     /** Rounded button background that darkens while pressed and greys out when disabled. */
-    private android.graphics.drawable.Drawable pressable(int fill, int edge) {
+    android.graphics.drawable.Drawable pressable(int fill, int edge) {
         android.graphics.drawable.StateListDrawable s = new android.graphics.drawable.StateListDrawable();
         s.addState(new int[]{-android.R.attr.state_enabled}, rounded(0xFF1A1F27, CARD_EDGE, 12));
         s.addState(new int[]{android.R.attr.state_pressed}, rounded(darker(fill), edge, 12));
@@ -612,468 +747,15 @@ public class MainActivity extends Activity {
     }
 
     private static int darker(int c) {
-        int r = (int) (((c >> 16) & 0xFF) * 0.8), g = (int) (((c >> 8) & 0xFF) * 0.8),
-                b = (int) ((c & 0xFF) * 0.8);
+        int r = (int) (((c >> 16) & 0xFF) * 0.8), g = (int) (((c >> 8) & 0xFF) * 0.8), b = (int) ((c & 0xFF) * 0.8);
         return 0xFF000000 | (r << 16) | (g << 8) | b;
     }
 
-    /** Colour for the status dot, from the service's status text. */
-    private static int statusColor(String s) {
-        String l = s.toLowerCase(java.util.Locale.US);
-        if (l.startsWith("connected")) return GREEN;
-        if (l.startsWith("error") || l.contains("could not") || l.contains("not set up")) return RED;
-        if (l.contains("not answering")) return AMBER;
-        if (l.startsWith("paused") || l.contains("priority off")) return GREY;
-        if (l.contains("joining") || l.contains("connecting") || l.contains("switching")
-                || l.contains("in range")) return AMBER;
-        return ACCENT;
+    LinearLayout.LayoutParams fullWidth() {
+        return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
     }
 
-    // ---------------------------------------------------------------- Search
-
-    private void startSearch() {
-        // Android only shows nearby networks to apps with location permission.
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-                != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_LOCATION);
-            return;
-        }
-
-        // ...and only while location is switched on.
-        LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
-        if (lm != null && Build.VERSION.SDK_INT >= 28 && !lm.isLocationEnabled()) {
-            scanStatus.setText("Turn on Location in the car's settings to search for networks.");
-            try {
-                startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
-            } catch (Exception ignored) {}
-            return;
-        }
-
-        if (!wifi.isWifiEnabled()) {
-            wifi.setWifiEnabled(true);
-        }
-
-        if (!receiverRegistered) {
-            registerReceiver(scanReceiver,
-                    new IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION));
-            receiverRegistered = true;
-        }
-
-        scanStatus.setText("Searching…");
-        scanButton.setEnabled(false);
-        // Android limits how often apps can scan. If it refuses, recent results
-        // are still shown when the timeout below fires.
-        wifi.startScan();
-        handler.removeCallbacks(scanTimeout);
-        handler.postDelayed(scanTimeout, 8_000);
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
-        if (requestCode == REQ_LOCATION_STARTUP) {
-            if (results.length == 0 || results[0] != PackageManager.PERMISSION_GRANTED) {
-                scanStatus.setText("Without location permission you can't search, "
-                        + "but you can still type the hotspot name below.");
-            }
-            return;
-        }
-        if (requestCode != REQ_LOCATION) return;
-        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
-            startSearch();
-        } else {
-            scanStatus.setText("Location permission is needed to search. "
-                    + "You can still type the name below.");
-        }
-    }
-
-    private void showResults() {
-        handler.removeCallbacks(scanTimeout);
-        scanButton.setEnabled(true);
-
-        List<ScanResult> raw;
-        try {
-            raw = wifi.getScanResults();
-        } catch (SecurityException e) {
-            scanStatus.setText("Location permission is needed to search.");
-            return;
-        }
-
-        // One entry per name, keeping the strongest signal.
-        Map<String, ScanResult> best = new HashMap<>();
-        if (raw != null) {
-            for (ScanResult r : raw) {
-                if (r.SSID == null || r.SSID.isEmpty()) continue; // hidden networks
-                ScanResult prev = best.get(r.SSID);
-                if (prev == null || r.level > prev.level) best.put(r.SSID, r);
-            }
-        }
-        List<ScanResult> sorted = new ArrayList<>(best.values());
-        Collections.sort(sorted, (a, b) -> Integer.compare(b.level, a.level));
-
-        networkList.removeAllViews();
-        if (sorted.isEmpty()) {
-            showList(false);
-            scanStatus.setText("No networks found. Check that your phone hotspot is on, "
-                    + "then search again.");
-            return;
-        }
-        // Your hotspot first, then the strongest signals.
-        final String mine = enteredSsid();
-        Collections.sort(sorted, (a, b) -> a.SSID.equals(mine) ? -1 : b.SSID.equals(mine) ? 1
-                : Integer.compare(b.level, a.level));
-        scanStatus.setText("Tap your hotspot");
-        scanCount.setText(sorted.size() + " found" + (sorted.size() > 5 ? " · scroll for more" : ""));
-        showList(true);
-        listScroll.scrollTo(0, 0);
-
-        for (ScanResult r : sorted) {
-            final String ssid = r.SSID;
-            boolean open = isOpen(r);
-            boolean current = ssid.equals(enteredSsid());
-
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(12), dp(8), dp(12), dp(8));
-            row.setBackground(pressable(current ? 0xFF1E293B : FIELD, current ? ACCENT : CARD_EDGE));
-            row.setClickable(true);
-
-            TextView bars = text(signalBars(r.level), 14, current ? ACCENT : MUTED);
-            row.addView(bars);
-            TextView name = text(ssid, 16, TEXT);
-            name.setPadding(dp(12), 0, dp(8), 0);
-            name.setSingleLine(true);
-            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            row.addView(name, new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            row.addView(text((open ? "Open" : "Secured") + (is5GHz(r) ? " · 5 GHz" : ""),
-                    12, MUTED));
-
-            row.setOnClickListener(v -> {
-                ssidBox.setText(ssid);
-                ssidBox.setError(null);
-                pickedOpen = open;
-                networkList.removeAllViews();
-                showList(false);
-                if (open) {
-                    passBox.setText("");
-                    scanStatus.setText("Selected " + ssid + " (open network). Tap Save & Exit.");
-                } else {
-                    scanStatus.setText("Selected " + ssid + ". Enter its password.");
-                    passBox.requestFocus();
-                }
-            });
-            LinearLayout.LayoutParams lp = fullWidth();
-            lp.bottomMargin = dp(6);
-            networkList.addView(row, lp);
-        }
-    }
-
-    /** Shows the scrolling network list (or the empty space that keeps Save at the bottom). */
-    private void showList(boolean show) {
-        listScroll.setVisibility(show ? View.VISIBLE : View.GONE);
-        saveSpacer.setVisibility(show ? View.GONE : View.VISIBLE);
-        if (!show) scanCount.setText("");
-    }
-
-    private static boolean isOpen(ScanResult r) {
-        String c = r.capabilities == null ? "" : r.capabilities;
-        return !(c.contains("WPA") || c.contains("WEP") || c.contains("SAE") || c.contains("PSK"));
-    }
-
-    private static boolean is5GHz(ScanResult r) {
-        return r.frequency > 4900;
-    }
-
-    private static String signalBars(int level) {
-        int bars = WifiManager.calculateSignalLevel(level, 4); // 0..3
-        switch (bars) {
-            case 3: return "▂▄▆█";
-            case 2: return "▂▄▆_";
-            case 1: return "▂▄__";
-            default: return "▂___";
-        }
-    }
-
-    // ---------------------------------------------------------------- Background setup
-
-    @Override
-    protected void onPause() {
-        handler.removeCallbacks(statusRefresher);
-        super.onPause();
-    }
-
-    private void onPauseChanged(boolean pausing) {
-        Config.setPauseUntil(this, pausing ? System.currentTimeMillis() + 30 * 60_000L : 0);
-        Intent svc = new Intent(this, KeeperService.class);
-        svc.putExtra(KeeperService.EXTRA_PAUSE_CHANGED, true);
-        startForegroundService(svc);
-        Toast.makeText(this, pausing
-                ? "Paused for 30 minutes: you can join another Wi-Fi now."
-                : "Resumed: switching back to your hotspot.", Toast.LENGTH_LONG).show();
-        showLiveStatus();
-    }
-
-    private void onPriorityChanged(boolean on) {
-        Config.setPriorityOn(this, on);
-        Intent svc = new Intent(this, KeeperService.class);
-        svc.putExtra(KeeperService.EXTRA_PRIORITY_CHANGED, true);
-        startForegroundService(svc);
-        Toast.makeText(this, on
-                ? "Hotspot priority ON: the car joins your hotspot whenever it's in range."
-                : "Hotspot priority OFF: choose any Wi-Fi in the car's menu. It turns back on at your next drive.",
-                Toast.LENGTH_LONG).show();
-        showLiveStatus();
-    }
-
-    private void showLiveStatus() {
-        if (prioritySwitch != null) {
-            boolean on = Config.priorityOn(this);
-            prioritySwitch.setOnCheckedChangeListener(null); // don't react to our own update
-            prioritySwitch.setChecked(on);
-            prioritySwitch.setOnCheckedChangeListener((b, checked) -> onPriorityChanged(checked));
-            priorityNote.setText(on
-                    ? "On: the car always switches to your hotspot when it's in range."
-                    : "Off until your next drive: the car stays on the Wi-Fi you choose. "
-                      + "It still joins your hotspot if the car isn't on any Wi-Fi.");
-        }
-        if (pauseSwitch != null) {
-            boolean paused = Config.isPaused(this); // turns false by itself after 30 min
-            pauseSwitch.setOnCheckedChangeListener(null); // don't react to our own update
-            pauseSwitch.setChecked(paused);
-            pauseSwitch.setOnCheckedChangeListener((b, checked) -> onPauseChanged(checked));
-            pauseNote.setText(paused
-                    ? "On until " + new java.text.SimpleDateFormat("HH:mm", java.util.Locale.US)
-                            .format(new java.util.Date(Config.pauseUntil(this)))
-                      + ": the app leaves Wi-Fi alone so you can use another network. "
-                      + "Turns off by itself."
-                    : "Off: switch on to use another Wi-Fi for 30 minutes without the app "
-                      + "switching back.");
-        }
-        if (liveStatus == null) return;
-        String s = Config.status(this);
-        long at = Config.statusAt(this);
-        if (s.isEmpty()) s = "Starting…";
-        liveStatus.setText(s);
-        int color = statusColor(s);
-        statusDot.setBackground(rounded(color, color, 50));
-        statusSince.setText(at == 0 ? "" : "Since " + new java.text.SimpleDateFormat("HH:mm:ss",
-                java.util.Locale.US).format(new java.util.Date(at)));
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        handler.removeCallbacks(statusRefresher);
-        handler.post(statusRefresher);
-        if (fastStatus != null) refreshStatus();
-    }
-
-    private void refreshStatus() {
-        boolean fast = Config.disableScanThrottle(this);
-        setChip(fastChip, fast ? "ON" : "OFF", fast ? GREEN : RED);
-        fastStatus.setText(fast
-                ? "Searches every " + (Config.CHECK_INTERVAL_MS / 1000) + " s while not connected"
-                : "Tap Set up to turn it on");
-
-        boolean helperAlive = HelperScript.isAlive(this);
-        setChip(helperChip, helperAlive ? "RUNNING" : "NOT RUNNING", helperAlive ? GREEN : AMBER);
-        helperStatus.setText(helperAlive
-                ? "Brings the app back after the car switches off"
-                : "Restarts by itself within a minute; tap Set up if it stays off");
-
-        // Check car debugging off the main thread (it opens a connection). Only the first
-        // check shows "CHECKING", so the live refresh doesn't make the badge flicker.
-        if (adbChecking) return;
-        adbChecking = true;
-        if (!adbCheckedOnce) {
-            setChip(adbChip, "CHECKING", GREY);
-            adbStatus.setText("");
-        }
-        final Context app = getApplicationContext();
-        new Thread(() -> {
-            boolean ready = AdbSetup.isAdbReady(app);
-            runOnUiThread(() -> {
-                adbChecking = false;
-                adbCheckedOnce = true;
-                if (isFinishing()) return;
-                if (systemChecked != null) {
-                    systemChecked.setText("Checked " + new java.text.SimpleDateFormat("HH:mm:ss",
-                            java.util.Locale.US).format(new java.util.Date()));
-                }
-                setChip(adbChip, ready ? "ON" : "OFF", ready ? GREEN : RED);
-                adbStatus.setText(ready
-                        ? "Kept on by the app"
-                        : helperAlive
-                            ? "The app switches it back on within a minute"
-                            : "Turn it on, then tap Set up");
-            });
-        }, "hk-adb-check").start();
-    }
-
-    private void runSetup() {
-        setupButton.setEnabled(false);
-        final Context app = getApplicationContext();
-        new Thread(() -> {
-            boolean ok = AdbSetup.runFull(app, msg -> runOnUiThread(() -> setupStatus.setText(msg)));
-            runOnUiThread(() -> {
-                setupButton.setEnabled(true);
-                setupButton.setText(ok ? "Run setup again" : "Set up background helper");
-                refreshStatus();
-            });
-        }, "hk-setup").start();
-    }
-
-    // ---------------------------------------------------------------- Save
-
-    private void onSave() {
-        // Empty boxes keep what's saved: the name box falls back to the saved name, and an
-        // empty password box keeps the saved password for that same hotspot.
-        String typed = ssidBox.getText().toString().trim();
-        String ssid = enteredSsid();
-        String pass = passBox.getText().toString();
-        boolean sameHotspot = Config.hasHotspot(this) && ssid.equals(Config.ssid(this));
-
-        if (ssid.isEmpty()) {
-            ssidBox.setError("Enter or pick the hotspot name");
-            ssidBox.requestFocus();
-            return;
-        }
-        if (pass.isEmpty()) {
-            if (Boolean.TRUE.equals(pickedOpen)) {
-                pass = "";                  // open network picked from the list
-            } else if (sameHotspot) {
-                pass = null;                // keep the saved password
-            } else if (Boolean.FALSE.equals(pickedOpen) || !typed.isEmpty()) {
-                passBox.setError("Enter the password for " + ssid);
-                passBox.requestFocus();
-                return;
-            }
-        } else if (pass.length() < 8 || pass.length() > 63) {
-            passBox.setError("WPA2 passwords are 8–63 characters");
-            passBox.requestFocus();
-            return;
-        }
-
-        saveAndRestart(ssid, pass);
-        Toast.makeText(this, "Saved. Connecting to " + ssid + " in the background.",
-                Toast.LENGTH_LONG).show();
-        askToRunInBackground();
-        finish();
-    }
-
-    /**
-     * Asks the driver (with Android's own pop-up) to let the app run without
-     * battery limits, so the car doesn't stop it in the background. This is the
-     * in-app version of the "deviceidle whitelist" ADB command.
-     */
-    private void askToRunInBackground() {
-        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-        if (pm == null || pm.isIgnoringBatteryOptimizations(getPackageName())) return;
-
-        Uri pkg = Uri.parse("package:" + getPackageName());
-        try {
-            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg));
-            return;
-        } catch (Exception e) {
-            // Some car systems don't have this pop-up; fall back to the app's info page once.
-        }
-        android.content.SharedPreferences prefs = getSharedPreferences("ui", MODE_PRIVATE);
-        if (prefs.getBoolean("shownAppInfo", false)) return;
-        prefs.edit().putBoolean("shownAppInfo", true).apply();
-        try {
-            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg));
-            Toast.makeText(this, "Allow Hotspot Keeper to run in the background "
-                    + "(battery / auto-start) if your car shows that option.",
-                    Toast.LENGTH_LONG).show();
-        } catch (Exception ignored) {}
-    }
-
-    /** Saves settings and tells the running service to use them right away. */
-    private void saveAndRestart(String ssid, String pass) {
-        Config.save(this, ssid, pass);
-        Intent svc = new Intent(this, KeeperService.class);
-        svc.putExtra(KeeperService.EXTRA_RESET, true);
-        startForegroundService(svc);
-    }
-
-    // ---------------------------------------------------------------- Helpers
-
-    /** The name in the box, or the saved one if the box is empty. */
-    private String enteredSsid() {
-        String t = ssidBox.getText().toString().trim();
-        if (!t.isEmpty()) return t;
-        return Config.hasHotspot(this) ? Config.ssid(this) : "";
-    }
-
-    /** "Saved: Roopu iPhone · password saved", shown above the boxes. */
-    private String savedSummary() {
-        if (!Config.hasHotspot(this)) return "No hotspot saved yet. Search, or type its name.";
-        return "Saved: " + Config.ssid(this) + " · "
-                + (Config.password(this).isEmpty() ? "open, no password" : "password saved")
-                + ". Leave a box empty to keep it.";
-    }
-
-    /**
-     * The car's keyboard covers the lower half of the screen without resizing the app.
-     * While a box has focus, give its column extra room at the bottom and scroll the box
-     * up near the top, so you can see what you type.
-     */
-    private void liftAboveKeyboard(EditText box) {
-        box.setOnFocusChangeListener((v, has) -> {
-            ScrollView sv = parentScroll(v);
-            if (sv == null || sv.getChildCount() == 0) return;
-            View content = sv.getChildAt(0);
-            if (content.getTag() == null) content.setTag(content.getPaddingBottom());
-            int base = (Integer) content.getTag();
-            if (has) {
-                int room = (int) (getResources().getDisplayMetrics().heightPixels * 0.55f);
-                content.setPadding(content.getPaddingLeft(), content.getPaddingTop(),
-                        content.getPaddingRight(), base + room);
-                scrollIntoView(sv, v);
-            } else {
-                // Moving from one box to the other: keep the room.
-                sv.post(() -> {
-                    if (!ssidBox.hasFocus() && !passBox.hasFocus()) {
-                        content.setPadding(content.getPaddingLeft(), content.getPaddingTop(),
-                                content.getPaddingRight(), base);
-                    }
-                });
-            }
-        });
-        // Tapping a box that already has focus (keyboard was closed) lifts it again.
-        box.setOnClickListener(v -> {
-            ScrollView sv = parentScroll(v);
-            if (sv != null) scrollIntoView(sv, v);
-        });
-    }
-
-    private void scrollIntoView(ScrollView sv, View box) {
-        sv.postDelayed(() -> {
-            int y = 0;
-            View v = box;
-            while (v != null && v != sv) {
-                y += v.getTop();
-                v = v.getParent() instanceof View ? (View) v.getParent() : null;
-            }
-            // Leave the label above the box visible.
-            sv.smoothScrollTo(0, Math.max(0, y - dp(56)));
-        }, 250);
-    }
-
-    private static ScrollView parentScroll(View v) {
-        for (android.view.ViewParent p = v.getParent(); p != null; p = p.getParent()) {
-            if (p instanceof ScrollView) return (ScrollView) p;
-        }
-        return null;
-    }
-
-    private LinearLayout.LayoutParams fullWidth() {
-        return new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-    }
-
-    private int dp(int v) {
+    int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 }

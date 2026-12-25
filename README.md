@@ -18,7 +18,7 @@ Built for and tested on the **BYD Sealion 7** (DiLink head unit, **Android 11**,
 1920×1080 screen). It may work on other Android 11 head units that allow wireless
 debugging, but only the Sealion 7 has been tested.
 
-![Hotspot Keeper on the car screen](docs/design/screen_connected.png)
+![Hotspot Keeper on the car screen: the Hotspot tab](docs/design/screen_hotspot.png)
 
 > Not affiliated with, endorsed by, or supported by BYD or Apple. Use at your own risk,
 > and set it up while parked.
@@ -31,17 +31,24 @@ debugging, but only the Sealion 7 has been tested.
   quick "sleep" restart), and keeps running in the background.
 - **Joins your hotspot** a few seconds after it appears, the same way the car's own Wi-Fi
   menu does.
-- **Reconnects after calls and signal drops.** If the hotspot doesn't come back by
-  itself, it calls out the hotspot's name for up to 10 minutes (for iPhones that switch
-  the hotspot back on but stop advertising it).
-- **Tells you when the iPhone stops answering:** a silent pop-up on the car screen asks
-  you to switch the hotspot off and on (or say "Hey Siri, Restart Hotspot").
+- **Reconnects after calls and signal drops.** Right after a drop it asks the car to join
+  your hotspot every 30 s for up to 10 minutes, and only a sighting from after the drop
+  counts (so it never waits on stale search results).
+- **Shows every drop of the day:** the time, the cause (signal lost, or the phone lost
+  its mobile data) and how fast the car got back on, with the average rejoin time.
+- **Tells you what went wrong:** when the hotspot doesn't come back, a silent pop-up on
+  the car screen says why: **"Phone lost mobile data"** (an iPhone then hides its
+  hotspot until it's switched off and on) or **"… not answering"**, and asks you to
+  switch the phone's hotspot off and on.
 - **Keeps the connection alive:** iPhones disconnect idle non-Apple devices, so the app
   sends a tiny request every 30 s while connected (about 100–150 KB an hour).
 - **Never switches the car's Wi-Fi off and on** (that disconnects Apple CarPlay).
-- **Hotspot priority switch:** on (default) = always move to your hotspot when it's in
-  range; off = stay on another Wi-Fi you chose, for this drive only.
-- **Pause for 30 minutes:** leaves Wi-Fi completely alone, then resumes by itself.
+- **Pause for 30 minutes:** leaves Wi-Fi completely alone (to use another Wi-Fi), then
+  resumes by itself.
+- **Your hotspot is locked:** the saved name and password can't be changed by accident;
+  **Add new hotspot** replaces them on purpose.
+- **Updates itself:** the System tab finds new releases here and installs them in one tap,
+  checked against their SHA-256.
 - **Keeps the car's wireless debugging on**, which the app needs (see [Security](#security-and-privacy)).
 
 ## Requirements
@@ -59,18 +66,19 @@ debugging, but only the Sealion 7 has been tested.
 1. Download **HotspotKeeper-x.y.apk** from [Releases](../../releases/latest).
 2. Install it on the head unit with an APK installer app, or with
    `adb install HotspotKeeper-x.y.apk`.
-3. Open **Hotspot Keeper** from the app list and allow **location**. Android only shows
-   nearby Wi-Fi networks to apps that have it, and the car's Location must be on.
-4. Tap **Search for networks**, pick your hotspot, enter its password and tap
-   **Save & Exit**. Allow the **battery / run in background** prompt.
-5. Open the app again and tap **Set up background helper**. The car asks
-   **"Allow USB debugging?"**: tick **Always allow** and tap **Allow**.
-6. Check that **Fast search**, **Background helper** and **Car debugging** all show green.
+3. Open **Hotspot Keeper**. It opens on the **System** tab: tap **Grant access**. The car
+   asks **"Allow USB debugging?"**: tick **Always allow** and tap **Allow**. Allow the
+   **battery / run in background** prompt too.
+4. Check that **Background helper** and **Wireless debugging** show green.
+5. On the **Hotspot** tab, tap **Add new hotspot**, then **Search** and pick your hotspot
+   (or type its name), enter its password and tap **Save & lock**. The car's Location
+   must be on: Android only shows nearby Wi-Fi networks to apps when it is.
+6. Tap **Apply** to join it now.
 
-That's it. Turn the car off and on to test. Updates from Releases install over the
-previous version and keep your settings.
+That's it. Turn the car off and on to test. New versions install from the **System** tab
+(**Updates**), or from Releases, over the previous version and keep your settings.
 
-![Choosing your hotspot](docs/design/screen_network_list.png)
+Updating from 3.x: your saved hotspot and setup carry over.
 
 ## iPhone setup
 
@@ -102,7 +110,7 @@ gives Hotspot Keeper that window.
 ### Shortcut 2: "Restart Hotspot" (hands-free, works with CarPlay)
 
 When the iPhone shows its hotspot as on but the car can't see it (Hotspot Keeper shows
-**"… not answering"**), switching it off and on wakes it up.
+**"Phone lost mobile data"** or **"… not answering"**), switching it off and on wakes it up.
 
 1. **Shortcuts → + (new shortcut)**, name it **Restart Hotspot**.
 2. **Set Personal Hotspot → Turn Off.**
@@ -112,9 +120,11 @@ When the iPhone shows its hotspot as on but the car can't see it (Hotspot Keeper
 
 <img src="docs/design/iphone_shortcut_restart_hotspot.png" width="360" alt="Restart Hotspot shortcut: turn Personal Hotspot off, wait 2 seconds, turn it on">
 
-Good to know: on some carriers and dual-SIM setups the iPhone stops the hotspot during
-calls. The app reconnects when it comes back. Shortcuts has no "call ended" trigger, so
-Shortcut 2 is the manual backup.
+Good to know: when the iPhone loses its mobile data (a weak signal, or a call on the
+other SIM), it switches its hotspot off and keeps it hidden until it's switched off and
+on, even after its data comes back. The app can't change that, so it tells you
+("Phone lost mobile data") and Shortcut 2 brings it back. Shortcuts has no "call ended"
+trigger, so this stays a manual step.
 
 ## Using an Android phone's hotspot
 
@@ -133,28 +143,29 @@ and password. This hasn't been tested with an Android phone yet, so please repor
 
 ## Using the app
 
-The **status card** shows what the app is doing:
+The app has two tabs, in the same look as [Ignite](https://github.com/ramparc/Ignite-releases).
 
-- green: connected
-- amber: joining, or the hotspot isn't answering
-- blue: searching
-- grey: paused, or hotspot priority off
-- red: needs attention
+**Hotspot tab:**
 
-**Controls:**
+- **Hotspot status:** connected or not, signal and how long, and whether the hotspot has
+  internet.
+- **Today:** the number of drops, the average and last rejoin time, and each drop with its
+  cause ("Signal drop", "Phone lost mobile data") and how fast the car got back on.
+- **Pause for 30 min:** the app leaves Wi-Fi alone, then resumes.
+- **Your hotspot:** saved and locked. **Add new hotspot** to replace it (search, or type
+  the name), **Apply** to join it now.
 
-- **Hotspot priority:** off = stay on the Wi-Fi you picked in the car's menu. The app
-  still joins your hotspot if the car is on no Wi-Fi. It turns back on by itself when your
-  phone connects over Bluetooth, after a full restart, or after 12 hours.
-- **Pause for 30 minutes:** the app leaves Wi-Fi alone, then resumes.
+**System tab:**
 
-**System:**
+![The System tab](docs/design/screen_system.png)
 
-- **Fast search:** Android's Wi-Fi search limit is turned off, so the car finds the
-  hotspot quickly.
 - **Background helper:** BYD stops all third-party apps when the car switches off. A
   small helper script brings the app back within about 5 s.
-- **Car debugging:** wireless debugging, kept on by the app.
+- **Wireless debugging:** kept on by the app (it needs it to join the hotspot).
+- **Hotspot keeper:** what the keeper is doing right now.
+- **Grant access:** the one-time setup.
+- **Updates:** finds a new release here and installs it in one tap.
+- **Log:** the newest lines of the app's log, problems in red and warnings in amber.
 
 ## How it works
 
@@ -199,9 +210,9 @@ To find problems: `grep -E "PROBLEM|ERROR|CRASH|WARNING" …/hk.log`. Lines to k
 | `Found … during the quick rejoin …` | Found the hotspot again that way |
 | `… visible again … after the drop` / `Back on … after the drop` | Recovered |
 | `Hidden search ended after 10 min: … not found` | The hotspot was probably off |
-| `Pop-up shown on the car screen …` | The "not answering" alert was shown |
+| `Pop-up shown on the car screen …` | The "Phone lost mobile data" or "not answering" alert was shown |
 | `Hotspot has no internet right now` / `… internet is back` | The iPhone's own data dropped (e.g. during a call) |
-| `Setup: …` | What Set up did |
+| `Setup: …` | What Grant access did |
 
 The password is never written to the log.
 
@@ -275,6 +286,15 @@ Toolchain:
 - JDK 17
 - compileSdk 35, targetSdk 28, minSdk 26
 - no third-party libraries
+
+## Thanks
+
+- **jasoisjaso**, developer of [Nag Killer](https://github.com/jasoisjaso/byd-nag-killer):
+  Hotspot Keeper's background helper, which keeps the app running after the car stops it
+  and brings it back after a restart, was his idea. Thank you!
+
+Nag Killer is a separate project, not part of Hotspot Keeper and not made by its developer;
+see its page for what it does and its licence.
 
 ## Version history
 

@@ -50,7 +50,7 @@ final class HelperScript {
             File dir = c.getExternalFilesDir(null);
             if (dir == null) return;
             try (OutputStream os = new FileOutputStream(new File(dir, "hk_ssid"))) {
-                os.write(Config.ssid(c).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                os.write(HsConfig.ssid(c).getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
         } catch (Exception e) {
             Log.w(KeeperService.TAG, "Could not write hotspot name for the helper", e);
@@ -58,7 +58,7 @@ final class HelperScript {
     }
 
     static boolean isAlive(Context c) {
-        long seen = Config.helperSeen(c);
+        long seen = HsConfig.helperSeen(c);
         long now = System.currentTimeMillis();
         // A full restart kills the helper. A ping from before this boot doesn't count,
         // even if it was less than ALIVE_WINDOW_MS ago.

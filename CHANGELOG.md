@@ -1,5 +1,26 @@
 # Changelog
 
+## 4.0
+
+A new look and the hotspot keeper from Ignite. Your saved hotspot carries over.
+
+- **New look, the same as Ignite:** a status line at the top, then two tabs.
+  - **Hotspot:** status, signal and internet; today's drops with their cause and rejoin
+    time; Pause for 30 min; your hotspot, locked, with **Add new hotspot** and **Apply**.
+  - **System:** background helper, wireless debugging and keeper status, **Grant access**
+    (the old Set up), **Updates** and the **Log**.
+- **The keeper from Ignite:** quick rejoin after every drop (every 30 s for up to
+  10 minutes, counting only sightings from after the drop), and a record of each drop.
+- **Says why the hotspot dropped:** when the phone loses its mobile data (an iPhone then
+  hides its hotspot until it's switched off and on), the pop-up now says **"Phone lost
+  mobile data"**; otherwise **"… not answering"**. Both ask you to switch the phone's
+  hotspot off and on, for iPhone and Android phones alike.
+- **Updates from the app:** the System tab checks this repository's releases and installs
+  a new version in one tap, after checking its SHA-256.
+- **Removed: the Hotspot priority switch.** Use **Pause for 30 min** to stay on another Wi-Fi.
+- One log file, `hk.log`, as before.
+- Thanks to jasoisjaso's Nag Killer, whose background-helper idea this app uses.
+
 ## 3.1
 
 Faster recovery after a drop. Nothing changes while the car is on the hotspot.

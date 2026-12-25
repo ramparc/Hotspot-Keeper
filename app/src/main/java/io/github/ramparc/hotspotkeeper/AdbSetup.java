@@ -73,10 +73,10 @@ final class AdbSetup {
             p.update("Starting the background helper…");
             boolean ok = startHelper(c, adb);
             if (!ok) {
-                p.update("Permissions are set, but the background helper didn't start. Tap Set up again.");
+                p.update("Permissions are set, but the background helper didn't start. Tap Grant access again.");
                 return false;
             }
-            Config.setHelperSeen(c, System.currentTimeMillis());
+            HsConfig.setHelperSeen(c, System.currentTimeMillis());
             p.update("All set. Background helper is running.\n"
                     + "Keep car debugging on: the app needs it after a full restart, and switches "
                     + "it back on by itself if the car turns it off.");
@@ -88,9 +88,9 @@ final class AdbSetup {
             p.update("This car only offers encrypted Wireless debugging, which the app can't use.\n"
                     + "Use the atvTools commands from the README instead.");
         } catch (AdbLocal.NotAllowedException e) {
-            p.update("The car didn't allow the app. Tap Set up again and choose Allow on the car.");
+            p.update("The car didn't allow the app. Tap Grant access again and choose Allow on the car.");
         } catch (Exception e) {
-            p.update("Setup failed: " + e + "\nTap Set up again.");
+            p.update("Setup failed: " + e + "\nTap Grant access again.");
         }
         return false;
     }
@@ -138,7 +138,7 @@ final class AdbSetup {
             }
             try (AdbLocal adb = AdbLocal.connect("127.0.0.1", PORT, key(c), null, 5_000)) {
                 if (startHelper(c, adb)) {
-                    Config.setHelperSeen(c, System.currentTimeMillis());
+                    HsConfig.setHelperSeen(c, System.currentTimeMillis());
                     Log.i(TAG, "Background helper restarted quietly");
                     cb.done(HelperResult.STARTED);
                 } else {
@@ -179,12 +179,26 @@ final class AdbSetup {
         }
     }
 
+    /**
+     * Runs shell commands over the car's own ADB, quietly (never shows a dialog). Returns
+     * null if debugging isn't set up or reachable. Call off the main thread.
+     */
+    static AdbLocal open(Context c) {
+        if (!wasAllowed(c) || !isAdbReady(c)) return null;
+        try {
+            return AdbLocal.connect("127.0.0.1", PORT, key(c), null, 5_000);
+        } catch (Exception e) {
+            HkLog.warn(c, "car debugging connection failed: " + e);
+            return null;
+        }
+    }
+
     interface ShellResult {
         void done(String output);
     }
 
     /** Puts a value in single quotes for the shell. */
-    private static String sq(String s) {
+    static String sq(String s) {
         return "'" + s.replace("'", "'\\''") + "'";
     }
 

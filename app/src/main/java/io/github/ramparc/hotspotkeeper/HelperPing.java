@@ -8,6 +8,6 @@ import android.content.Intent;
 public class HelperPing extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
-        Config.setHelperSeen(context, System.currentTimeMillis());
+        HsConfig.setHelperSeen(context, System.currentTimeMillis());
     }
 }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ignite icon family: 24 grid, 1.8 stroke, one blue accent -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M8.7 6.5H15.3a2.2 2.2 0 0 1 2.2 2.2V15.3a2.2 2.2 0 0 1 -2.2 2.2H8.7a2.2 2.2 0 0 1 -2.2 -2.2V8.7a2.2 2.2 0 0 1 2.2 -2.2z" android:fillColor="#00000000" android:strokeColor="#C9D2DF"
+        android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M9.6 3.5v3 M14.4 3.5v3 M9.6 17.5v3 M14.4 17.5v3 M3.5 9.6h3 M3.5 14.4h3 M17.5 9.6h3 M17.5 14.4h3" android:fillColor="#00000000" android:strokeColor="#C9D2DF"
+        android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M10.8 10H13.2a0.8 0.8 0 0 1 0.8 0.8V13.2a0.8 0.8 0 0 1 -0.8 0.8H10.8a0.8 0.8 0 0 1 -0.8 -0.8V10.8a0.8 0.8 0 0 1 0.8 -0.8z" android:fillColor="#00000000" android:strokeColor="#60A5FA"
+        android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

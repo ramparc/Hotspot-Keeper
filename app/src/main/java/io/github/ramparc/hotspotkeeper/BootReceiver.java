@@ -11,9 +11,7 @@ public class BootReceiver extends BroadcastReceiver {
         String a = String.valueOf(intent.getAction());
         HkLog.log(context, "Started by: " + (a.endsWith("MY_PACKAGE_REPLACED")
                 ? "app update installed" : "system start-up (" + a.substring(a.lastIndexOf('.') + 1) + ")"));
-        if (!a.endsWith("MY_PACKAGE_REPLACED")) {
-            Config.resetPriorityForNewDrive(context, "car's system restarted: new drive");
-        }
-        context.startForegroundService(new Intent(context, KeeperService.class));
+        context.startForegroundService(new Intent(context, KeeperService.class)
+                .putExtra(KeeperService.EXTRA_FROM, a.endsWith("MY_PACKAGE_REPLACED") ? "app update" : "system start-up"));
     }
 }
