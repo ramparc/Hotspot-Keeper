@@ -1,9 +1,12 @@
 # Third-party notices
 
-Hotspot Keeper's background helper (the watchdog script, the helper's alive ping, starting it over
-the car's own debugging connection, and the notification-access revive after a full
-restart) is based on code from **Nag Killer** by jasoisjaso:
-https://github.com/jasoisjaso/byd-nag-killer
+Parts of Hotspot Keeper are based on code from **Nag Killer** by jasoisjaso
+(https://github.com/jasoisjaso/byd-nag-killer):
+
+- the background helper: the watchdog script (`hk_watchdog.sh`), the helper's alive ping
+  (`HelperPing`), starting it over the car's own debugging connection (`AdbSetup`) and the
+  notification-access revive after a full restart (`ReviveListener`);
+- the car's own debugging connection (`AdbLocal`).
 
 That code was used from Nag Killer releases published under the MIT licence (every
 release up to 24 Dec 2026). Its notice:

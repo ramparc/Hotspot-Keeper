@@ -31,6 +31,9 @@ import javax.crypto.Cipher;
  * The first connection makes the car show "Allow USB debugging?". After "Always allow",
  * later connections need no approval. Plain Java (no Android classes), so it can be
  * tested off the car.
+ *
+ * Based on Nag Killer by jasoisjaso (https://github.com/jasoisjaso/byd-nag-killer),
+ * MIT licence, Copyright (c) 2026 jasoisjaso. See THIRD_PARTY_NOTICES.md.
  */
 final class AdbLocal implements Closeable {
 
