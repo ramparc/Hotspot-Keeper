@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.0.1
+
+- **Credits:** Hotspot Keeper's background helper is based on code from jasoisjaso's
+  [Nag Killer](https://github.com/jasoisjaso/byd-nag-killer), used under the MIT licence.
+  Its notice is now in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and in the helper's
+  files, and the README thanks him. Nothing else changed.
+
 ## 4.0
 
 A new look and the hotspot keeper from Ignite. Your saved hotspot carries over.
@@ -19,7 +26,7 @@ A new look and the hotspot keeper from Ignite. Your saved hotspot carries over.
   a new version in one tap, after checking its SHA-256.
 - **Removed: the Hotspot priority switch.** Use **Pause for 30 min** to stay on another Wi-Fi.
 - One log file, `hk.log`, as before.
-- Thanks to jasoisjaso's Nag Killer, whose background-helper idea this app uses.
+- Thanks to jasoisjaso's Nag Killer, whose background helper this app's is based on.
 
 ## 3.1
 

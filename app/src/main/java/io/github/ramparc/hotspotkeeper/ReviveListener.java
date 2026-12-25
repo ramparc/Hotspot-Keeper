@@ -4,6 +4,9 @@ import android.content.Intent;
 import android.service.notification.NotificationListenerService;
 
 /**
+ * Based on Nag Killer by jasoisjaso (https://github.com/jasoisjaso/byd-nag-killer),
+ * MIT licence, Copyright (c) 2026 jasoisjaso. See THIRD_PARTY_NOTICES.md.
+ *
  * Second safety net. Android itself connects enabled notification listeners when the
  * system starts, even for an app BYD force-stopped earlier. When that happens we start
  * the keeper service. Enabled once with:

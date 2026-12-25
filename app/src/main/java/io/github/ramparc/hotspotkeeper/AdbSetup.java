@@ -11,6 +11,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 
 /**
+ * The background helper part (writing and starting the watchdog over the car's own ADB)
+ * Based on Nag Killer by jasoisjaso (https://github.com/jasoisjaso/byd-nag-killer),
+ * MIT licence, Copyright (c) 2026 jasoisjaso. See THIRD_PARTY_NOTICES.md.
+ *
  * Runs the one-time setup over the car's own ADB, so nothing has to be typed in atvTools:
  * permissions, the second safety net, fast search, and the background helper.
  */

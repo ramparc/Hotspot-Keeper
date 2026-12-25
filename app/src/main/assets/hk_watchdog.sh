@@ -1,5 +1,7 @@
 #!/system/bin/sh
 # Hotspot Keeper background helper (watchdog).
+# Based on the watchdog in Nag Killer by jasoisjaso (https://github.com/jasoisjaso/byd-nag-killer),
+# MIT licence, Copyright (c) 2026 jasoisjaso. See THIRD_PARTY_NOTICES.md. Thank you!
 #
 # BYD's power service force-stops every third-party app when the car switches off,
 # and Android won't let a force-stopped app start itself again. This script runs as

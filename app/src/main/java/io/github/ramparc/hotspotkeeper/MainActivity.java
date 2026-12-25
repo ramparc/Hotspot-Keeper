@@ -301,10 +301,6 @@ public class MainActivity extends Activity {
         info.setGravity(Gravity.CENTER_HORIZONTAL);
         info.setPadding(0, dp(8), 0, 0);
         c.addView(info, fullWidth());
-        TextView thanks = text("The background helper is the idea of jasoisjaso's Nag Killer app. Thank you!", 11, MUTED);
-        thanks.setGravity(Gravity.CENTER_HORIZONTAL);
-        thanks.setPadding(0, dp(6), 0, 0);
-        c.addView(thanks, fullWidth());
         return c;
     }
 

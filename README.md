@@ -291,7 +291,8 @@ Toolchain:
 
 - **jasoisjaso**, developer of [Nag Killer](https://github.com/jasoisjaso/byd-nag-killer):
   Hotspot Keeper's background helper, which keeps the app running after the car stops it
-  and brings it back after a restart, was his idea. Thank you!
+  and brings it back after a restart, is based on his code (used under the MIT licence;
+  see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). Thank you!
 
 Nag Killer is a separate project, not part of Hotspot Keeper and not made by its developer;
 see its page for what it does and its licence.
